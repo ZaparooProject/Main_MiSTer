@@ -8,6 +8,7 @@
 #include "cheat.h"
 #include "kiosk.h"
 #include "mount.h"
+#include "player_input_command.h"
 #include "save.h"
 #include "settings.h"
 
@@ -104,6 +105,12 @@ bool zaparoo_command(const char *cmd)
 			else zaparoo_kiosk_osd_open();
 		}
 		else printf("zaparoo_command: bad argument: %s\n", cmd);
+		return true;
+	}
+
+	if (!strncmp(cmd, "zaparoo_input ", 14))
+	{
+		zaparoo_player_input_command(cmd + 14);
 		return true;
 	}
 
