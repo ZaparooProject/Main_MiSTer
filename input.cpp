@@ -2828,6 +2828,7 @@ static void assign_player(int dev, int num, int force = 0)
 // file-static device tables (input[]/pool[]/devInput/NUMDEV).
 #include "support/zaparoo/launcher_input_detect.inc"
 #include "support/zaparoo/launcher_axis_resync.inc"
+#include "support/zaparoo/player_input.inc"
 
 static int osd_combo_event(int dev, const input_event *ev, bool menu_event)
 {
@@ -6395,6 +6396,7 @@ int input_poll(int getchar)
 
 	uinp_check_key();
 	zaparoo_axis_resync();
+	zaparoo_player_input_tick();
 
 	static int prev_dx = 0;
 	static int prev_dy = 0;

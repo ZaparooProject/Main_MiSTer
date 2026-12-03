@@ -11,6 +11,8 @@
 //   zaparoo_save                            (force the core to write its save)
 //   zaparoo_mount    <pos> [path]          (disk swap, 1-based, no path ejects)
 //   zaparoo_cheat    on|off|toggle <name|index> | clear | list [text]
+//   zaparoo_input    <nonce> <player> down|up|tap <button> | <nonce> release
+//                                           (press as a player, see player_input.h)
 //
 // Returns true when the command was recognised.
 bool zaparoo_command(const char *cmd);
