@@ -39,6 +39,7 @@
 #include "support/zaparoo/alt_launcher.h"
 #include "support/zaparoo/command_stream.h"
 #include "support/zaparoo/launcher_input_metadata.h"
+#include "support/zaparoo/mouse_emulation.h"
 #include "support/retroachievements/retroachievements.h"
 
 #define UINPUT_NAME "MiSTer virtual input"
@@ -2829,6 +2830,7 @@ static void assign_player(int dev, int num, int force = 0)
 #include "support/zaparoo/launcher_input_detect.inc"
 #include "support/zaparoo/launcher_axis_resync.inc"
 #include "support/zaparoo/player_input.inc"
+#include "support/zaparoo/mouse_emulation.inc"
 
 static int osd_combo_event(int dev, const input_event *ev, bool menu_event)
 {

@@ -13,7 +13,7 @@
 // one.
 static const char s_capabilities_path[] = "/tmp/zaparoo_main";
 static const char s_capabilities_tmp_path[] = "/tmp/zaparoo_main.tmp";
-static const char s_capabilities[] = "cheat save mount osd kiosk frontend input";
+static const char s_capabilities[] = "cheat save mount osd kiosk frontend input mouse";
 
 // A constructor so the file exists before main() can block in FindStorage().
 // /tmp is tmpfs and mounted long before Main starts.
