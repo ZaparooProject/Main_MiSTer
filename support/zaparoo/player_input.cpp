@@ -92,7 +92,9 @@ bool parse(const char *args, Request *req)
 		memmove(req->button, name, strlen(name) + 1);
 		return true;
 	}
-	return sys_button(req->button) >= 0 || direction_bit(req->button) >= 0;
+	// An unrecognized button name is well-formed: the command replies
+	// "unknown" for it, as it does for a core button the core lacks.
+	return true;
 }
 
 int direction_bit(const char *name)

@@ -34,7 +34,8 @@ static void parse_check()
 	assert(!parse("n 1x down a", &req));
 	assert(!parse("n 1 press a", &req));
 	assert(!parse("n 1 down", &req));
-	assert(!parse("n 1 down menu", &req));
+	assert(parse("n 1 down menu", &req));
+	assert(!req.core_name && !strcmp(req.button, "menu"));
 	assert(!parse("n 1 down core:", &req));
 	assert(!parse("n release now", &req));
 	assert(!parse("bad/nonce 1 down a", &req));

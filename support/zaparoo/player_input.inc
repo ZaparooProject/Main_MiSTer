@@ -18,6 +18,10 @@ static const char s_zp_input_state_tmp_path[] = "/tmp/zaparoo_input_state.tmp";
 
 // Release time of a pending tap, per player and joystick bit. 0 = none.
 static unsigned long s_zp_tap_at[NUMPLAYERS][32] = {};
+// Taps whose press the core has not been sent yet. Their release time starts
+// at the poll that sends the press, so a slow poll cannot release a tap before
+// the core ever saw it.
+static uint32_t s_zp_tap_unsent[NUMPLAYERS] = {};
 
 // The core's default mapping of each standard button, as the joystick bits a
 // stock controller with no saved mapping would set. Main restarts on every
@@ -101,6 +105,7 @@ static uint32_t zp_input_mask(const zaparoo_player_input::Request &req)
 static void zp_input_set(int player, uint32_t mask, bool press)
 {
 	set_key_state(player, ZAPAROO_INPUT_KEY, press, mask);
+	s_zp_tap_unsent[player] &= ~mask;
 	for (int bit = 0; bit < 32; bit++)
 	{
 		if (mask & (1u << bit)) s_zp_tap_at[player][bit] = 0;
@@ -155,24 +160,27 @@ bool zaparoo_player_input_command(const char *args)
 	}
 
 	zp_input_set(player, mask, true);
-	if (req.action == zaparoo_player_input::ACTION_TAP)
-	{
-		unsigned long at = GetTimer(ZAPAROO_INPUT_TAP_MS);
-		if (!at) at = 1;
-		for (int bit = 0; bit < 32; bit++)
-		{
-			if (mask & (1u << bit)) s_zp_tap_at[player][bit] = at;
-		}
-	}
+	if (req.action == zaparoo_player_input::ACTION_TAP) s_zp_tap_unsent[player] |= mask;
 	zp_input_publish("ok", req.nonce);
 	return true;
 }
 
-// From input_poll(), before the player masks are built.
+// From input_poll(), before the player masks are built. A tap's press goes out
+// in the mask this poll builds, so its release time starts here.
 static void zaparoo_player_input_tick()
 {
 	for (int player = 0; player < NUMPLAYERS; player++)
 	{
+		if (s_zp_tap_unsent[player])
+		{
+			unsigned long release_at = GetTimer(ZAPAROO_INPUT_TAP_MS);
+			if (!release_at) release_at = 1;
+			for (int bit = 0; bit < 32; bit++)
+			{
+				if (s_zp_tap_unsent[player] & (1u << bit)) s_zp_tap_at[player][bit] = release_at;
+			}
+			s_zp_tap_unsent[player] = 0;
+		}
 		for (int bit = 0; bit < 32; bit++)
 		{
 			unsigned long at = s_zp_tap_at[player][bit];
