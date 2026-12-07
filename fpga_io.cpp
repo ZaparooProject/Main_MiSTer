@@ -428,6 +428,9 @@ static int make_env(const char *name, const char *cfg)
 
 int fpga_load_rbf(const char *name, const char *cfg, const char *xml)
 {
+	// A null name means the menu core (upstream passes 0 for it).
+	if (!name) name = menu_rbf_name();
+
 	// Tear down the launcher frontend (and its HPS framebuffer mmaps) before any
 	// FPGA reconfiguration. A live frontend scanning out /dev/fb0 over the f2sdram
 	// bridge deadlocks the AXI bus when do_bridge(0) resets it during load.
@@ -514,7 +517,20 @@ int fpga_load_rbf(const char *name, const char *cfg, const char *xml)
 	}
 	close(rbf);
 
-	app_restart(is_menu_rbf(name) ? menu_rbf_name() : path, xml);
+	if (is_menu_rbf(name)) app_restart(menu_rbf_name(), xml);
+	else
+	{
+		char* buf = (char *)malloc(1024 * 3);
+		if (buf)
+		{
+			sprintf(buf, "%s\n%s\n", path, xml ? xml : "");
+			FileSaveConfig("core.txt", buf, strlen(buf));
+			free(buf);
+		}
+
+		app_restart(path, xml);
+	}
+
 	return ret;
 }
 
