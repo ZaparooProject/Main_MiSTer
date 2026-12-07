@@ -212,10 +212,11 @@ char *user_io_get_core_path(const char *suffix, int recheck)
 }
 
 // Guests that read the battery clock as UTC and apply their own time zone
-// (UNIX systems); every other guest gets the timestamp in local time.
+// (UNIX systems, and Genera on the XL1200); every other guest gets the
+// timestamp in local time.
 static char rtc_is_utc()
 {
-	return is_next() || is_hp9k_family();
+	return is_next() || is_hp9k_family() || is_xl1200();
 }
 
 static char is_arcade_type = 0;
@@ -1110,6 +1111,93 @@ void SetMidiLinkMode(int mode)
 	}
 }
 
+// A missing profile must not change the external synthesizer.
+uint8_t mt32pi_usb_synth = 0xFF;
+bool mt32pi_usb_enabled = false;
+static bool mt32pi_usb_pending = false;
+static decltype(GetTimer(0)) mt32pi_usb_deadline;
+static decltype(GetTimer(0)) mt32pi_usb_retry;
+
+void mt32pi_usb_set_enabled(bool enabled)
+{
+	mt32pi_usb_enabled = enabled;
+	if (!enabled) mt32pi_usb_pending = false;
+}
+
+static bool mt32pi_usb_mode()
+{
+	return GetUARTMode() == 3 && GetMidiLinkMode() == 2;
+}
+
+static bool mt32pi_usb_send_synth(unsigned int synth)
+{
+	if (!mt32pi_usb_enabled || !mt32pi_usb_mode() || synth >= 4 ||
+	    access("/tmp/ML_CONTROL", F_OK) != 0)
+		return false;
+
+	char command[96];
+	snprintf(command, sizeof(command),
+	         "/sbin/mlinkutil SYSEX F0 7D 03 %02X F7", synth);
+	return system(command) == 0;
+}
+
+void mt32pi_usb_select_synth(bool previous)
+{
+	mt32pi_usb_pending = false;
+	unsigned int next = mt32pi_usb_synth < 4
+	    ? (mt32pi_usb_synth + (previous ? 3 : 1)) & 3
+	    : (previous ? 3 : 0);
+	if (mt32pi_usb_send_synth(next))
+		mt32pi_usb_synth = next;
+}
+
+void mt32pi_usb_save_synth()
+{
+	if (!mt32pi_usb_mode()) return;
+	char name[256];
+	snprintf(name, sizeof(name), "mt32pimode.%s", user_io_get_core_name());
+	uint8_t profile[] = { mt32pi_usb_synth, uint8_t(mt32pi_usb_enabled) };
+	FileSaveConfig(name, profile, sizeof(profile));
+}
+
+static void mt32pi_usb_load_synth()
+{
+	mt32pi_usb_set_enabled(false);
+	mt32pi_usb_synth = 0xFF;
+	if (!mt32pi_usb_mode()) return;
+
+	char name[256];
+	uint8_t profile[] = { 0xFF, 0 };
+	snprintf(name, sizeof(name), "mt32pimode.%s", user_io_get_core_name());
+	const int size = FileLoadConfig(name, 0, 0);
+	if (size != 1 && size != 2) return;
+	if (!FileLoadConfig(name, profile, size)) return;
+
+	if (profile[0] < 4) mt32pi_usb_synth = profile[0];
+	mt32pi_usb_set_enabled(size == 2 && profile[1] == 1);
+	if (!mt32pi_usb_enabled || mt32pi_usb_synth >= 4) return;
+	mt32pi_usb_pending = true;
+	mt32pi_usb_deadline = GetTimer(5000);
+	mt32pi_usb_retry = GetTimer(125);
+}
+
+static void mt32pi_usb_poll_synth()
+{
+	if (!mt32pi_usb_pending) return;
+	if (!mt32pi_usb_mode() || CheckTimer(mt32pi_usb_deadline))
+	{
+		mt32pi_usb_pending = false;
+		return;
+	}
+	if (!CheckTimer(mt32pi_usb_retry)) return;
+
+	mt32pi_usb_retry = GetTimer(100);
+	if (mt32pi_usb_send_synth(mt32pi_usb_synth))
+	{
+		mt32pi_usb_pending = false;
+	}
+}
+
 void ResetUART()
 {
 	if (uart_mode)
@@ -1223,6 +1311,7 @@ void user_io_init(const char *path, const char *xml)
 	ibmrs6k_enet_stop();
 	sgi_enet_stop();
 	decalpha_enet_stop();
+	xl1200_enet_stop();
 
 	// we need to set the directory to where the XML file (MRA) is
 	// not the RBF. The RBF will be in arcade, which the user shouldn't
@@ -1288,6 +1377,24 @@ void user_io_init(const char *path, const char *xml)
 		sleep(1);
 	}
 
+	if (cfg.remember_last_core)
+	{
+		FILE *f = fopen(getFullPath("config/core.txt"), "r");
+		if (f)
+		{
+			rbf_path[0] = 0;
+			fgets(rbf_path, sizeof(rbf_path), f);
+			if (rbf_path[0]) rbf_path[strlen(rbf_path) - 1] = 0;
+
+			core_path[0] = 0;
+			fgets(core_path, sizeof(core_path), f);
+			if (core_path[0]) core_path[strlen(core_path) - 1] = 0;
+			if (!strlen(core_path)) strcpy(core_path, rbf_path);
+
+			fclose(f);
+		}
+	}
+
 	const char *main = getFullPath(cfg.main);
 	if (strcasecmp(main, getappname()) && FileExists(main))
 	{
@@ -1296,14 +1403,16 @@ void user_io_init(const char *path, const char *xml)
 	}
 
 	// Zaparoo: u-boot or another Main binary may hand us an already-loaded system menu.rbf.
+	// Check the path we were started with: REMEMBER_LAST_CORE overwrites rbf_path above.
 	// Replace it when the path is empty or explicitly names the stock menu, but not after
 	// fpga_load_rbf() restarts us with the custom menu path.
-	if (is_menu() && (!rbf_path[0] || is_stock_menu_rbf(rbf_path)) && !zaparoo_is_native_core()) fpga_load_rbf(menu_rbf_name());
+	if (is_menu() && (!path[0] || is_stock_menu_rbf(path)) && !zaparoo_is_native_core()) fpga_load_rbf(menu_rbf_name());
 	else if (is_menu() && zaparoo_is_native_core()) zaparoo_alt_launcher_start_for_menu();
 
 	uint8_t hotswap[4] = {};
 	ide_reset(hotswap);
 
+	if (is_msx()) msx_init();
 	parse_config();
 	if (!xml && defmra[0] && FileExists(defmra))
 	{
@@ -1325,6 +1434,7 @@ void user_io_init(const char *path, const char *xml)
 	is_ibmrs6k();
 	is_sgi_family();
 	is_decalpha();
+	is_xl1200();
 	is_marty();
 	is_pcfx();
 	is_apple3();
@@ -1403,7 +1513,7 @@ void user_io_init(const char *path, const char *xml)
 				zaparoo_native_video_release();
 				if (alt_launcher_configured())
 				{
-					if (rbf_path[0] || !zaparoo_is_native_core()) zaparoo_alt_launcher_init_for_menu();
+					if (path[0] || !zaparoo_is_native_core()) zaparoo_alt_launcher_init_for_menu();
 				}
 				else
 				if (cfg.fb_terminal) video_menu_bg(user_io_status_get("[3:1]"));
@@ -1424,6 +1534,7 @@ void user_io_init(const char *path, const char *xml)
 				if (is_ibmrs6k()) ibmrs6k_enet_start();
 				if (is_sgi_family()) sgi_enet_start();
 				if (is_decalpha()) decalpha_enet_start();
+				if (is_xl1200()) xl1200_enet_start();
 
 				if (xml && isXmlName(xml) == 1)
 				{
@@ -1613,6 +1724,7 @@ void user_io_init(const char *path, const char *xml)
 	if (uartmode < 3 || uartmode > 4) midilink = 0;
 	SetMidiLinkMode(midilink);
 	SetUARTMode(uartmode);
+	mt32pi_usb_load_synth();
 
 	f12_mod = spi_uio_cmd(UIO_GET_F12_MOD);
 
@@ -3044,22 +3156,12 @@ void user_io_set_kbd_reset(int reset)
 
 void user_io_set_ini(int ini_num)
 {
-	const char *name = rbf_path;
-	const char *xml = strcasecmp(rbf_path, core_path) ? core_path : NULL;
-
-	if (!name[0])
-	{
-		name = menu_rbf_name();
-		xml = NULL;
-	}
-
 	if (FileExists(cfg_get_name(ini_num)))
 	{
 		altcfg(ini_num);
-		fpga_load_rbf(name, NULL, xml);
+		fpga_load_rbf((is_menu() || !rbf_path[0]) ? NULL : rbf_path, NULL, strcasecmp(rbf_path, core_path) ? core_path : NULL);
 	}
 }
-
 
 static uint32_t diskled_timer = 0;
 static uint32_t diskled_is_on = 0;
@@ -3095,6 +3197,7 @@ void user_io_reset_res_timer()
 
 void user_io_poll()
 {
+	mt32pi_usb_poll_synth();
 	#ifdef PROFILING
 		PROFILE_FUNCTION();
 	#endif
@@ -3667,10 +3770,7 @@ void user_io_poll()
 		reset_timer = GetTimer(1000);
 	}
 
-	if (!coldreset_req && prev_coldreset_req)
-	{
-		fpga_load_rbf(menu_rbf_name());
-	}
+	if (!coldreset_req && prev_coldreset_req) fpga_load_rbf(0);
 
 	prev_coldreset_req = coldreset_req;
 	if (reset_timer && CheckTimer(reset_timer))

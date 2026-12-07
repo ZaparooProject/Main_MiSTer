@@ -8,6 +8,8 @@
 #include "cheat.h"
 #include "kiosk.h"
 #include "mount.h"
+#include "mouse_emulation.h"
+#include "player_input_command.h"
 #include "save.h"
 #include "settings.h"
 
@@ -104,6 +106,20 @@ bool zaparoo_command(const char *cmd)
 			else zaparoo_kiosk_osd_open();
 		}
 		else printf("zaparoo_command: bad argument: %s\n", cmd);
+		return true;
+	}
+
+	if (!strncmp(cmd, "zaparoo_mouse ", 14))
+	{
+		int state = parse_toggle(cmd + 14, zaparoo_mouse_emulation_locked());
+		if (state < 0) printf("zaparoo_command: bad argument: %s\n", cmd);
+		else zaparoo_mouse_emulation_set(state != 0);
+		return true;
+	}
+
+	if (!strncmp(cmd, "zaparoo_input ", 14))
+	{
+		zaparoo_player_input_command(cmd + 14);
 		return true;
 	}
 

@@ -39,6 +39,7 @@
 #include "support/zaparoo/alt_launcher.h"
 #include "support/zaparoo/command_stream.h"
 #include "support/zaparoo/launcher_input_metadata.h"
+#include "support/zaparoo/mouse_emulation.h"
 #include "support/retroachievements/retroachievements.h"
 
 #define UINPUT_NAME "MiSTer virtual input"
@@ -2513,6 +2514,61 @@ static int get_led(char *base, const char *led)
 	return 0;
 }
 
+static void set_lightbar(char *led_path, int r, int g, int b)
+{
+	static char path[1024];
+	snprintf(path, sizeof(path), "%s:red/brightness", led_path);
+	if (!access(path, F_OK))
+	{
+		set_led(led_path, ":blue", b);
+		set_led(led_path, ":green", g);
+		set_led(led_path, ":red", r);
+		return;
+	}
+
+	// mainline hid-playstation (as in the 6.18 kernel) names the lightbar after the input device:
+	// "inputN:rgb:indicator" (DualSense, multicolor) or "inputN:red/green/blue" (DualShock 4)
+	char dir[1024];
+	snprintf(dir, sizeof(dir), "%s", led_path);
+	char *slash = strrchr(dir, '/');
+	if (!slash) return;
+	*slash = 0;
+
+	DIR *d = opendir(dir);
+	if (!d) return;
+
+	struct dirent *de;
+	while ((de = readdir(d)))
+	{
+		char *suffix = strchr(de->d_name, ':');
+		if (!suffix) continue;
+
+		char base[1024];
+		snprintf(base, sizeof(base), "%s/%.*s", dir, (int)(suffix - de->d_name), de->d_name);
+		if (!strcmp(suffix, ":rgb:indicator"))
+		{
+			snprintf(path, sizeof(path), "%s/%s/multi_intensity", dir, de->d_name);
+			FILE* f = fopen(path, "w");
+			if (f)
+			{
+				fprintf(f, "%d %d %d", r, g, b);
+				fclose(f);
+			}
+			set_led(base, ":rgb:indicator", (r || g || b) ? 255 : 0);
+			break;
+		}
+
+		if (!strcmp(suffix, ":red"))
+		{
+			set_led(base, ":blue", b);
+			set_led(base, ":green", g);
+			set_led(base, ":red", r);
+			break;
+		}
+	}
+	closedir(d);
+}
+
 static void update_num_hw(int dev, int num)
 {
 	char *led_path;
@@ -2526,9 +2582,7 @@ static void update_num_hw(int dev, int num)
 			if (set_led(led_path, ":player_id", (num > 5) ? 0 : num))
 			{
 				//duslsense
-				set_led(led_path, ":blue", (num == 0) ? 128 : 64);
-				set_led(led_path, ":green", (num == 0) ? 128 : 64);
-				set_led(led_path, ":red", (num == 0) ? 128 : 0);
+				set_lightbar(led_path, (num == 0) ? 128 : 0, (num == 0) ? 128 : 64, (num == 0) ? 128 : 64);
 			}
 			else
 			{
@@ -2545,9 +2599,7 @@ static void update_num_hw(int dev, int num)
 					{ 0x00, 0x00, 0x00 }  // none
 				};
 
-				set_led(led_path, ":blue", color_code[num][2]);
-				set_led(led_path, ":green", color_code[num][1]);
-				set_led(led_path, ":red", color_code[num][0]);
+				set_lightbar(led_path, color_code[num][0], color_code[num][1], color_code[num][2]);
 			}
 		}
 	}
@@ -2777,6 +2829,8 @@ static void assign_player(int dev, int num, int force = 0)
 // file-static device tables (input[]/pool[]/devInput/NUMDEV).
 #include "support/zaparoo/launcher_input_detect.inc"
 #include "support/zaparoo/launcher_axis_resync.inc"
+#include "support/zaparoo/player_input.inc"
+#include "support/zaparoo/mouse_emulation.inc"
 
 static int osd_combo_event(int dev, const input_event *ev, bool menu_event)
 {
@@ -6344,6 +6398,7 @@ int input_poll(int getchar)
 
 	uinp_check_key();
 	zaparoo_axis_resync();
+	zaparoo_player_input_tick();
 
 	static int prev_dx = 0;
 	static int prev_dy = 0;

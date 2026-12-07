@@ -36,6 +36,7 @@
 #include "support/sgi/sgi_enet.h"
 #include "support/decalpha/decalpha.h"
 #include "support/decalpha/decalpha_enet.h"
+#include "support/xl1200/xl1200.h"
 
 // Archie support
 #include "support/archie/archie.h"
@@ -77,6 +78,9 @@
 
 // PCECD  support
 #include "support/pcecd/pcecd.h"
+
+// MSX support
+#include "support/msx/msx.h"
 
 // PSX support
 #include "support/psx/psx.h"
