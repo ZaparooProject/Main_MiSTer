@@ -1154,6 +1154,14 @@ bool alt_launcher_command(const char *cmd)
 
 	if (!strcmp(action, "acquire") && fields == 3 && vt >= 1 && vt <= 63)
 	{
+		// A retry of the held lease reports it as held, whatever has changed
+		// since, so the reply always matches the lease.
+		if (s_console_lease && !strcmp(nonce, s_console_lease_nonce))
+		{
+			publish_console_state("acquired", nonce);
+			return true;
+		}
+
 		// New leases still require an enabled frontend; releases do not. A
 		// locked kiosk grants none: a lease puts a shell's console on screen.
 		if (!alt_launcher_configured() || zaparoo_kiosk_active())
@@ -1164,8 +1172,7 @@ bool alt_launcher_command(const char *cmd)
 
 		if (s_console_lease)
 		{
-			if (!strcmp(nonce, s_console_lease_nonce)) publish_console_state("acquired", nonce);
-			else publish_console_state("busy", nonce);
+			publish_console_state("busy", nonce);
 			return true;
 		}
 
@@ -1174,7 +1181,8 @@ bool alt_launcher_command(const char *cmd)
 			publish_console_state("busy", nonce);
 			return true;
 		}
-		if (!switch_to_vt(vt))
+		// switch_to_vt() yields while it waits, and the kiosk can lock then.
+		if (!switch_to_vt(vt) || zaparoo_kiosk_active())
 		{
 			publish_console_state("failed", nonce);
 			alt_launcher_resume_after_script();

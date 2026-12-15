@@ -3767,6 +3767,8 @@ void user_io_poll()
 
 	static int prev_coldreset_req = 0;
 	static uint32_t reset_timer = 0;
+	// Zaparoo: a locked kiosk cancels a cold reset armed before it locked.
+	if (zaparoo_kiosk_active()) coldreset_req = prev_coldreset_req = reset_timer = 0;
 	if (!prev_coldreset_req && coldreset_req)
 	{
 		reset_timer = GetTimer(1000);
