@@ -5,6 +5,7 @@
 #include "crt_settings.h"
 #include "launcher_input_metadata.h"
 #include "settings.h"
+#include "kiosk.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
@@ -139,6 +140,11 @@ bool alt_launcher_kbd_to_frontend(uint16_t code)
 }
 
 static pid_t s_pid = 0;
+// The running frontend hides what a locked device must not offer, so Core can
+// count it toward a sealed kiosk. Set by zaparoo_frontend_kiosk, held for the
+// process that was running when it arrived: a respawned or replaced frontend
+// starts without it until it says so itself.
+static pid_t s_kiosk_pid = 0;
 static zaparoo_scanout::Bootstrap s_bootstrap;
 static bool s_scanout_ready = false;
 static unsigned long s_spawn_time = 0;
@@ -187,6 +193,7 @@ static void publish_frontend_status(void);
 static const char s_status_dir[] = "/tmp/zaparoo";
 static const char s_status_path[] = "/tmp/zaparoo/frontend_status.json";
 static const char s_status_tmp_path[] = "/tmp/zaparoo/frontend_status.json.tmp";
+// Bit 0: active, bit 1: kiosk. -1 when nothing is published.
 static int s_status_published = -1;
 static unsigned long s_status_retry_timer = 0;
 
@@ -555,6 +562,7 @@ static void reset_launcher_state(void)
 	zaparoo_scanout::stop();
 	s_scanout_ready = false;
 	s_pid = 0;
+	s_kiosk_pid = 0;
 	s_respawn_timer = 0;
 	s_tty_deadline = 0;
 	s_native_fb_mode_timer = 0;
@@ -890,6 +898,7 @@ static void spawn(void)
 	// Native CRT gets the native offer whether or not Direct Video is set.
 	zaparoo_scanout::prepare(s_native_crt ? zaparoo_scanout::Offer::native :
 	                         cfg.direct_video ? zaparoo_scanout::Offer::none : zaparoo_scanout::Offer::proxy);
+	s_kiosk_pid = 0;
 	s_pid = fork();
 	if (s_pid < 0)
 	{
@@ -1077,7 +1086,9 @@ static void publish_console_state(const char *state, const char *nonce)
 static void publish_frontend_status(void)
 {
 	bool active = alt_launcher_configured() && !s_gave_up && !alt_launcher_console_lease_active() && !s_script_running;
-	if (s_status_published == (int)active) return;
+	bool kiosk = active && s_pid > 0 && s_kiosk_pid == s_pid;
+	int value = (active ? 1 : 0) | (kiosk ? 2 : 0);
+	if (s_status_published == value) return;
 	if (s_status_retry_timer && !CheckTimer(s_status_retry_timer)) return;
 	s_status_retry_timer = 0;
 
@@ -1089,7 +1100,8 @@ static void publish_frontend_status(void)
 		if (!fp) err = "open";
 		else
 		{
-			int written = fprintf(fp, "{\"active\":%s,\"pid\":%d}\n", active ? "true" : "false", (int)getpid());
+			int written = fprintf(fp, "{\"active\":%s,\"kiosk\":%s,\"pid\":%d}\n", active ? "true" : "false",
+			                      kiosk ? "true" : "false", (int)getpid());
 			if (fclose(fp) || written < 0) err = "write";
 			else if (rename(s_status_tmp_path, s_status_path)) err = "rename";
 		}
@@ -1108,8 +1120,8 @@ static void publish_frontend_status(void)
 		if (!s_status_retry_timer) s_status_retry_timer = 1;
 		return;
 	}
-	s_status_published = active;
-	printf("alt_launcher: frontend status active=%d\n", active);
+	s_status_published = value;
+	printf("alt_launcher: frontend status active=%d kiosk=%d\n", active, kiosk);
 }
 
 static bool valid_console_nonce(const char *nonce)
@@ -1142,8 +1154,9 @@ bool alt_launcher_command(const char *cmd)
 
 	if (!strcmp(action, "acquire") && fields == 3 && vt >= 1 && vt <= 63)
 	{
-		// New leases still require an enabled frontend; releases do not.
-		if (!alt_launcher_configured())
+		// New leases still require an enabled frontend; releases do not. A
+		// locked kiosk grants none: a lease puts a shell's console on screen.
+		if (!alt_launcher_configured() || zaparoo_kiosk_active())
 		{
 			publish_console_state("failed", nonce);
 			return true;
@@ -1196,6 +1209,12 @@ bool alt_launcher_command(const char *cmd)
 
 	printf("alt_launcher: unsupported console command: %s\n", cmd);
 	return true;
+}
+
+void alt_launcher_set_frontend_kiosk(bool on)
+{
+	s_kiosk_pid = on ? s_pid : 0;
+	printf("alt_launcher: frontend kiosk=%d pid=%d\n", on && s_pid > 0, (int)s_pid);
 }
 
 void alt_launcher_poll(void)
@@ -1252,6 +1271,7 @@ void alt_launcher_poll(void)
 			zaparoo_scanout::stop();
 			s_scanout_ready = false;
 			s_pid = 0;
+			s_kiosk_pid = 0;
 			s_tty_deadline = 0;
 			s_hdmi_fb_reassert_timer = 0;
 			s_hdmi_fb_reasserts_remaining = 0;

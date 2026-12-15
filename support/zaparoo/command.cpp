@@ -48,6 +48,17 @@ bool zaparoo_command(const char *cmd)
 		return true;
 	}
 
+	if (!strncmp(cmd, "zaparoo_frontend_kiosk ", 23))
+	{
+		// No toggle: the frontend states what it does, it never flips it.
+		const char *arg = cmd + 23;
+		while (*arg == ' ' || *arg == '\t') arg++;
+		if (tok_eq(arg, "on")) alt_launcher_set_frontend_kiosk(true);
+		else if (tok_eq(arg, "off")) alt_launcher_set_frontend_kiosk(false);
+		else printf("zaparoo_command: bad argument: %s\n", cmd);
+		return true;
+	}
+
 	if (!strncmp(cmd, "zaparoo_frontend ", 17))
 	{
 		int state = parse_toggle(cmd + 17, alt_launcher_enabled());

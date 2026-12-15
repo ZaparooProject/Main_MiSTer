@@ -44,6 +44,10 @@ bool alt_launcher_enabled(void);
 // down on disable, spawns one on enable when the launcher core is up.
 void alt_launcher_set_enabled(bool enabled);
 void alt_launcher_installed_refresh(void);
+// zaparoo_frontend_kiosk: the running frontend follows Core's kiosk lock.
+// Held for that process only and published as "kiosk" in
+// /tmp/zaparoo/frontend_status.json; cleared when it exits.
+void alt_launcher_set_frontend_kiosk(bool on);
 // Returns the persisted native CRT enable state used by launcher restarts.
 bool alt_launcher_native_crt_persisted(void);
 // Flips the persisted native CRT state and respawns the launcher to apply it.
