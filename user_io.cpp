@@ -3064,6 +3064,8 @@ char user_io_menu_button()
 
 char user_io_user_button()
 {
+	// Zaparoo: a locked kiosk ignores the USER button, which resets the core.
+	if (zaparoo_kiosk_active()) return 0;
 	return (cur_btn & BUTTON_USR) ? 1 : 0;
 }
 
@@ -3765,6 +3767,8 @@ void user_io_poll()
 
 	static int prev_coldreset_req = 0;
 	static uint32_t reset_timer = 0;
+	// Zaparoo: a locked kiosk cancels a cold reset armed before it locked.
+	if (zaparoo_kiosk_active()) coldreset_req = prev_coldreset_req = reset_timer = 0;
 	if (!prev_coldreset_req && coldreset_req)
 	{
 		reset_timer = GetTimer(1000);
@@ -4071,6 +4075,15 @@ void user_io_check_reset(unsigned short modifiers, char useKeys)
 	};
 
 	if (useKeys >= (sizeof(combo) / sizeof(combo[0]))) useKeys = 0;
+
+	// Zaparoo: a locked kiosk ignores the reset combinations. The cold reset
+	// one reboots the board into the stock menu.
+	if (zaparoo_kiosk_active())
+	{
+		coldreset_req = 0;
+		kbd_reset = 0;
+		return;
+	}
 
 	if ((modifiers & ~2) == combo[(uint)useKeys])
 	{
