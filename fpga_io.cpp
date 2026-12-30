@@ -19,6 +19,7 @@
 #include "support/zaparoo/alt_launcher.h"
 #include "support/retroachievements/retroachievements.h"
 #include "support/zaparoo/menu_rbf.h"
+#include "ide.h"
 
 #include "fpga_base_addr_ac5.h"
 #include "fpga_manager.h"
@@ -615,6 +616,7 @@ int fpga_get_hdmi_int()
 
 void reboot(int cold)
 {
+	ide_flush();
 	sync();
 	fpga_core_reset(1);
 
@@ -653,6 +655,7 @@ void app_restart(const char *path, const char *xml, const char *exe)
 	static char exe_copy[PATH_MAX];
 	if (exe) { snprintf(exe_copy, sizeof(exe_copy), "%s", exe); exe = exe_copy; }
 	if (!alt_launcher_shutdown()) return;
+	ide_flush();
 	sync();
 	fpga_core_reset(1);
 
