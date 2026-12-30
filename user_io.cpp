@@ -466,6 +466,7 @@ int user_io_get_joy_transl()
 static int use_cheats = 0;
 static uint32_t ss_base = 0;
 static uint32_t ss_size = 0;
+void user_io_get_ss_region(uint32_t *base, uint32_t *size) { *base = ss_base; *size = ss_size; } // RA
 static uint32_t uart_speeds[13] = {};
 static char uart_speed_labels[13][32] = {};
 static uint32_t midi_speeds[13] = {};
@@ -1913,6 +1914,7 @@ int process_ss(const char *rom_name, int enable)
 		uint32_t len = ss_size;
 		uint32_t map_addr = ss_base;
 		fileTYPE f = {};
+		ra_ss_reset();
 
 		// Apple-II: per-game savestates, keyed by the game disk.
 		const char *ss_media = rom_name;
@@ -1974,6 +1976,7 @@ int process_ss(const char *rom_name, int enable)
 						int ret = FileReadAdv(&f, base[i], len);
 						FileClose(&f);
 						printf("process_ss: read %d bytes from file: %s\n", ret, ss_name);
+						ra_ss_loaded(i, ss_name);
 					}
 				}
 				*(uint32_t*)(base[i]) = 0xFFFFFFFF;
@@ -2012,6 +2015,7 @@ int process_ss(const char *rom_name, int enable)
 					*ss_sufx = i + '1';
 					int ret = FileSave(ss_name, base[i], size);
 					if (ret) printf("Wrote %d bytes to file: %s\n", ret, ss_name);
+					if (ret) ra_ss_written(i, ss_name);
 				}
 			}
 		}
@@ -3252,6 +3256,7 @@ void user_io_poll()
 	{
 		mdplus_poll(); // MD+ CDDA poll
 
+		ra_sd_poll([]() { // RA also calls this loop between achievements
 		for (int i = 0; i < 4; i++)
 		{
 			int disk = -1;
@@ -3538,6 +3543,7 @@ void user_io_poll()
 			}
 			else break;
 		}
+		});
 	}
 
 	if (is_neogeo() && (!rtc_timer || CheckTimer(rtc_timer)))

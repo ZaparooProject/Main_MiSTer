@@ -15,7 +15,7 @@
 #include "../../osd.h"
 #include "../../file_io.h"
 #include "../zaparoo/kiosk.h"
-#include "../n64/n64.h"
+#include "../../support.h"
 
 #define RA_MAX_DEV 30
 
@@ -82,6 +82,41 @@ void ra_status_option_set(int bit, int ex, const char *conf)
 void ra_save_io(void)
 {
 	if (s_active) achievements_notify_save_io();
+}
+
+void ra_ss_reset(void)
+{
+	// Runs while the ROM loads, which can be before the first poll.
+	ra_check_init();
+	if (s_active) achievements_ss_files_reset();
+}
+
+void ra_ss_loaded(int slot, const char *path)
+{
+	if (s_active) achievements_ss_file_loaded(slot, path);
+}
+
+void ra_ss_written(int slot, const char *path)
+{
+	if (s_active) achievements_ss_file_written(slot, path);
+}
+
+static void (*s_sd_poll)(void) = NULL;
+
+void ra_sd_poll(void (*poll)(void))
+{
+	s_sd_poll = poll;
+	poll();
+}
+
+// Called by ra_eval_yield.cpp between two achievements, from inside
+// achievements_poll() and so never from inside the loop itself.
+void user_io_cd_service(void)
+{
+	if (!s_sd_poll) return;
+	if (!is_megacd() && !is_pce() && !is_saturn() && !is_psx() && !is_neogeo_cd()) return;
+	s_sd_poll();
+	if (core_poll) core_poll();
 }
 
 void ra_osd_enable(unsigned char mode)
