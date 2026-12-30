@@ -28,6 +28,7 @@
 #include "user_io.h"
 #include "cfg.h"
 #include "file_io.h"
+#include "shmem.h"
 #include "menu.h"
 #include "osd.h"
 #include "hardware.h"
@@ -45,10 +46,13 @@
 // Debug logging
 // ---------------------------------------------------------------------------
 
+#define RA_LOG_PATH "/tmp/ra_debug.log"
+
 static FILE *g_logfile = NULL;
 static int g_ra_debug = 0; // forward decl — defined/loaded in ra_load_credentials
 static int g_async_log = 1; // retroachievements.cfg: async_log (1 = writer thread)
 static int g_trigger_dump = 1; // retroachievements.cfg: trigger_dump (needs debug=1)
+static int g_stall_log = 0; // retroachievements.cfg: stall_log (needs debug=1): main-loop STALL/LOOP probe
 
 #define RA_LOG(fmt, ...) ra_log_impl("RA: " fmt "\n", ##__VA_ARGS__)
 
@@ -142,6 +146,40 @@ static void *ra_log_thread(void *arg)
 	return NULL;
 }
 
+// Every log line passes through here, so a credential is masked no matter which
+// call formatted it. Runs after the length limit: a value cut short by it ends
+// at the newline, so no partial value survives.
+static void ra_log_mask_value(char *value, const char *stop)
+{
+	char *end = value;
+	while (*end && !strchr(stop, *end)) end++;
+	size_t n = end - value;
+	if (n > 3) n = 3;
+	memset(value, '*', n);
+	memmove(value + n, end, strlen(end) + 1);
+}
+
+static void ra_log_mask_secrets(char *line)
+{
+	static const char *const url_end = "&'\"]\r\n"; // URL-encoded, so no delimiter inside
+	static const char *const raw_end = "\r\n";      // a raw password can contain anything
+
+	for (char *eq = strchr(line, '='); eq; eq = strchr(eq + 1, '=')) {
+		size_t before = eq - line;
+		if (before >= 2 && (eq[-2] == '&' || eq[-2] == '?') && (eq[-1] == 'p' || eq[-1] == 't'))
+			ra_log_mask_value(eq + 1, url_end);
+		else if (before >= 8 && !strncasecmp(eq - 8, "password", 8))
+			ra_log_mask_value(eq + 1, raw_end);
+	}
+
+	// The quote check skips the search on bulk dump lines.
+	if (strchr(line, '"')) {
+		static const char key[] = "\"token\":\"";
+		for (char *p = strcasestr(line, key); p; p = strcasestr(p + sizeof(key) - 1, key))
+			ra_log_mask_value(p + sizeof(key) - 1, url_end);
+	}
+}
+
 // Format + hand off. Falls back to a synchronous write when the writer is not
 // running (toggle off, before startup, or after shutdown) so no line is lost.
 static void ra_log_emit(const char *fmt, va_list args)
@@ -152,11 +190,10 @@ static void ra_log_emit(const char *fmt, va_list args)
 
 	// Over-long line: vsnprintf dropped the tail including the newline. Mark
 	// the cut and restore the terminator so the next line still starts fresh.
-	size_t len = (size_t)n;
-	if (n >= (int)sizeof(line)) {
-		memcpy(line + sizeof(line) - 5, "...\n", 5);
-		len = sizeof(line) - 1;
-	}
+	if (n >= (int)sizeof(line)) memcpy(line + sizeof(line) - 5, "...\n", 5);
+
+	ra_log_mask_secrets(line);
+	size_t len = strlen(line);
 
 	if (!s_logq_running) {
 		ra_log_sink(line);
@@ -214,7 +251,9 @@ static void ra_log_drain(void)
 static void ra_log_open(void)
 {
 	if (!g_logfile) {
-		g_logfile = fopen("/tmp/ra_debug.log", "w");
+		// "e" = O_CLOEXEC. Every core load re-execs this binary (app_restart), and
+		// nothing closes the log first: without it each load leaks one descriptor.
+		g_logfile = fopen(RA_LOG_PATH, "we");
 		if (g_logfile) {
 			time_t now = time(NULL);
 			fprintf(g_logfile, "=== RetroAchievements Debug Log ===\n");
@@ -224,9 +263,9 @@ static void ra_log_open(void)
 	}
 }
 
-// Start/stop the writer to match async_log. Separate from ra_log_open because
-// the config (and with it the toggle) is parsed later during init; until this
-// runs, ra_log_emit falls back to synchronous writes.
+// Start/stop the writer to match async_log. Runs once the config (and with it
+// the toggle) is parsed; until then, ra_log_emit falls back to synchronous
+// writes.
 static void ra_log_apply_config(void)
 {
 	if (g_async_log && !s_logq_running) {
@@ -300,6 +339,18 @@ static void ra_crash_handler(int sig)
 		int n = backtrace(bt, 32);
 		backtrace_symbols_fd(bt, n, fileno(g_logfile));
 		fflush(g_logfile);
+	} else {
+		// debug=0 keeps no log open, but a crash is still worth recording. open()
+		// rather than fopen(): the latter allocates, and a corrupted heap is a
+		// likely reason to be here.
+		int fd = open(RA_LOG_PATH, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+		if (fd >= 0) {
+			dprintf(fd, "\n!!! CRASH: signal %s (%d) !!!\n", name, sig);
+			void *bt[32];
+			int n = backtrace(bt, 32);
+			backtrace_symbols_fd(bt, n, fd);
+			close(fd);
+		}
 	}
 
 	// Also print to stderr
@@ -382,7 +433,11 @@ static int g_justifier_test            = 0;  // 1 = MegaDrive only: cap rtquery 
 static int g_desc_ticker               = 0;  // 1 = scroll the selected achievement's description on a ticker row in the list view (retroachievements.cfg: list_desc_ticker)
 static int g_list_hotkey               = 0;  // 1 = in-game gamepad shortcut (Menu + Y) opens the achievement list (retroachievements.cfg: list_hotkey)
 static int g_popup_pos                 = INFO_ALIGN_LEFT; // popup corner: left (default) / center / right (retroachievements.cfg: popup_position)
+static int g_eval_yield_us            = 1000;  // CD cores: serve CD requests inside rc_client_do_frame at most this often (0 = off; retroachievements.cfg: eval_yield_us)
+static int g_eval_skip                = 0;  // DEBUG (PSX): capture runs, rc_client_do_frame is replaced by rc_client_idle -> nothing can unlock (retroachievements.cfg: eval_skip)
+static int g_chain_prefetch           = 2;  // 0 = off, 1 = shadow (compare only), 2 = on: FPGA resolves AddAddress chains in the capture (retroachievements.cfg: chain_prefetch)
 static int g_psx_blanking_sync         = 1;  // 1 = PSX core dispatches RA DDR3 traffic only during blanking (retroachievements.cfg: psx_blanking_sync)
+static int g_snes_sni_guard            = 1;  // 1 (default) = SNES core starts RA WRAM reads only in a slot clear of CPU WRAM accesses (retroachievements.cfg: snes_sni_guard)
 
 // Debug watch list (retroachievements.cfg: watch=19807d,19795a — RA addresses
 // in hex). Handlers log every value change of these addresses per frame.
@@ -808,6 +863,8 @@ static int ra_load_credentials(void)
 			g_async_log = atoi(val);
 		} else if (!strcasecmp(key, "trigger_dump")) {
 			g_trigger_dump = atoi(val);
+		} else if (!strcasecmp(key, "stall_log")) {
+			g_stall_log = atoi(val);
 		} else if (!strcasecmp(key, "n64_snapshot")) {
 			g_n64_snapshot = atoi(val);
 		} else if (!strcasecmp(key, "gba_reset_ram")) {
@@ -822,6 +879,15 @@ static int ra_load_credentials(void)
 			g_popup_pos = ra_parse_popup_pos(val);
 		} else if (!strcasecmp(key, "psx_blanking_sync")) {
 			g_psx_blanking_sync = atoi(val);
+		} else if (!strcasecmp(key, "eval_yield_us")) {
+			g_eval_yield_us = atoi(val);
+			if (g_eval_yield_us < 0) g_eval_yield_us = 0;
+		} else if (!strcasecmp(key, "eval_skip")) {
+			g_eval_skip = atoi(val);
+		} else if (!strcasecmp(key, "chain_prefetch")) {
+			g_chain_prefetch = atoi(val);
+		} else if (!strcasecmp(key, "snes_sni_guard")) {
+			g_snes_sni_guard = atoi(val);
 		} else if (!strcasecmp(key, "smart_cleanup")) {
 			g_smart_cleanup = atoi(val);
 		} else if (!strcasecmp(key, "justifier_test")) {
@@ -841,6 +907,10 @@ static int ra_load_credentials(void)
 	}
 	fclose(f);
 
+	// Nothing was logged before this point (debug defaults to 0), so opening the
+	// file only now loses no lines.
+	if (g_ra_debug) ra_log_open();
+
 	/* Backward compatibility: transfer deprecated value only when both new keys are absent. */
 	if (!show_leaderboards_updates_defined && !show_leaderboards_submission_defined && legacy_leaderboards_defined) {
 		g_show_leaderboards_updates = g_leaderboards_enabled;
@@ -852,12 +922,21 @@ static int ra_load_credentials(void)
 		return 0;
 	}
 
-	RA_LOG("Credentials loaded: user=%s password=***(%zu chars)", g_ra_user, strlen(g_ra_password));
-	RA_LOG("Config: show_challenge_show=%d show_challenge_hide=%d show_progress=%d show_progress_name=%d show_leaderboards_updates=%d show_leaderboards_submission=%d leaderboards_enabled(deprecated)=%d hardcore=%d force_hardcore=%d stall_recovery=%d rtquery=%d recollect=%d smart_cache=%d smart_cleanup=%d justifier_test=%d n64_snapshot=%d gba_reset_ram=%d multiline_desc=%d list_desc_ticker=%d list_hotkey=%d popup_position=%s psx_blanking_sync=%d debug=%d async_log=%d",
+	RA_LOG("Credentials loaded: user=%s", g_ra_user);
+	RA_LOG("Config: show_challenge_show=%d show_challenge_hide=%d show_progress=%d show_progress_name=%d show_leaderboards_updates=%d show_leaderboards_submission=%d leaderboards_enabled(deprecated)=%d hardcore=%d force_hardcore=%d stall_recovery=%d rtquery=%d recollect=%d smart_cache=%d smart_cleanup=%d justifier_test=%d n64_snapshot=%d gba_reset_ram=%d multiline_desc=%d list_desc_ticker=%d list_hotkey=%d popup_position=%s psx_blanking_sync=%d chain_prefetch=%d eval_yield_us=%d eval_skip=%d snes_sni_guard=%d debug=%d async_log=%d stall_log=%d",
                 g_show_challenge_show_popup, g_show_challenge_hide_popup,
                 g_show_progress_popups, g_show_progress_name,
 		g_show_leaderboards_updates, g_show_leaderboards_submission, g_leaderboards_enabled,
-                g_hardcore, g_force_hardcore, g_stall_recovery, g_rtquery_enabled, g_recollect_interval, g_smart_cache, g_smart_cleanup, g_justifier_test, g_n64_snapshot, g_gba_reset_ram, g_multiline_desc, g_desc_ticker, g_list_hotkey, ra_popup_pos_name(g_popup_pos), g_psx_blanking_sync, g_ra_debug, g_async_log);
+                g_hardcore, g_force_hardcore, g_stall_recovery, g_rtquery_enabled, g_recollect_interval, g_smart_cache, g_smart_cleanup, g_justifier_test, g_n64_snapshot, g_gba_reset_ram, g_multiline_desc, g_desc_ticker, g_list_hotkey, ra_popup_pos_name(g_popup_pos), g_psx_blanking_sync, g_chain_prefetch, g_eval_yield_us, g_eval_skip, g_snes_sni_guard, g_ra_debug, g_async_log, g_stall_log);
+	if (g_eval_skip)
+		RA_LOG("WARNING: eval_skip=1 -- PSX achievements are NOT evaluated (debug A/B only, nothing can unlock)");
+	if (g_watch_count) {
+		char wl[RA_WATCH_MAX * 9 + 1];
+		int wp = 0;
+		for (int i = 0; i < g_watch_count; i++)
+			wp += snprintf(wl + wp, sizeof(wl) - wp, " %X", g_watch_addrs[i]);
+		RA_LOG("Config: watch (%d):%s", g_watch_count, wl);
+	}
 	return 1;
 }
 
@@ -985,19 +1064,10 @@ static void ra_server_call(const rc_api_request_t *request,
 {
 	(void)client;
 
-	// Log the request (mask token and password for security)
+	// Log the request (ra_log_mask_secrets hides token and password)
 	if (request->post_data) {
-		const char *token_pos = strstr(request->post_data, "&t=");
-		const char *pass_pos  = strstr(request->post_data, "&p=");
-		const char *mask_pos  = token_pos ? token_pos : pass_pos;
-		const char *mask_key  = token_pos ? "&t=" : "&p=";
-		if (mask_pos) {
-			int prefix_len = (int)(mask_pos - request->post_data);
-			RA_LOG("HTTP: POST %s [%.*s%s***]", request->url, prefix_len, request->post_data, mask_key);
-		} else {
-			RA_LOG("HTTP: POST %s [%.80s%s]", request->url,
-				request->post_data, strlen(request->post_data) > 80 ? "..." : "");
-		}
+		RA_LOG("HTTP: POST %s [%.80s%s]", request->url,
+			request->post_data, strlen(request->post_data) > 80 ? "..." : "");
 	} else {
 		RA_LOG("HTTP: GET %s", request->url);
 	}
@@ -1038,23 +1108,9 @@ static void ra_server_call(const rc_api_request_t *request,
 		rc_resp.body = hr->body ? hr->body : "";
 		rc_resp.body_length = hr->body_len;
 
-		// Log response body with token masked
-		{
-			char body_preview[220];
-			snprintf(body_preview, sizeof(body_preview), "%.200s", rc_resp.body);
-			// Mask "Token":"<value>" in response JSON
-			char *tp = strstr(body_preview, "\"Token\":\"");
-			if (tp) {
-				char *val_start = tp + 9; // skip "Token":"  (9 chars)
-				char *val_end = strchr(val_start, '"');
-				if (val_end) {
-					memmove(val_start + 3, val_end, strlen(val_end) + 1);
-					memcpy(val_start, "***", 3);
-				}
-			}
-			RA_LOG("HTTP response: status=%d body_len=%zu body=%s",
-				hr->http_status, hr->body_len, body_preview);
-		}
+		// Log response body (ra_log_mask_secrets hides the token)
+		RA_LOG("HTTP response: status=%d body_len=%zu body=%.200s",
+			hr->http_status, hr->body_len, rc_resp.body);
 
 		if (hr->http_status == 0) {
 			// curl failed entirely — mark as retryable
@@ -1211,11 +1267,22 @@ static void ra_event_handler(const rc_client_event_t *event, rc_client_t *client
 
         case RC_CLIENT_EVENT_LEADERBOARD_SUBMITTED:
 		{
-			if (!g_show_leaderboards_submission || !event->leaderboard)
+			if (!event->leaderboard)
                                 break;
 
-                        RA_LOG("LEADERBOARD SUBMITTED: [%u] %s",
-                                event->leaderboard->id, event->leaderboard->title);
+                        RA_LOG("LEADERBOARD SUBMITTED: [%u] %s = %s",
+                                event->leaderboard->id, event->leaderboard->title,
+                                event->leaderboard->tracker_value ? event->leaderboard->tracker_value : "-");
+
+                        // Same trace as a false unlock, and not tied to the popup
+                        // setting: a bogus score reaches the server either way.
+                        char td_title[96];
+                        snprintf(td_title, sizeof(td_title), "LB %s = %s", event->leaderboard->title,
+                                event->leaderboard->tracker_value ? event->leaderboard->tracker_value : "-");
+                        seladdr_trigdump_report(event->leaderboard->id, td_title);
+
+                        if (!g_show_leaderboards_submission)
+                                break;
 
                         const int title_max = 28;
                         char title_buf[32];
@@ -1376,6 +1443,19 @@ static void ra_login_callback(int result, const char *error_message,
 	} else {
 		RA_LOG("LOGIN FAILED: result=%d error=%s", result,
 			error_message ? error_message : "(none)");
+		// Without a popup the failure only reached the log and RA silently stayed off.
+		if (result == RC_INVALID_CREDENTIALS) {
+			ra_notify_urgent("RetroAchievements\n\n"
+				"Login failed:\n"
+				"wrong username or password\n"
+				"Check retroachievements.cfg", 4000);
+		} else if (result != RC_ABORTED) {
+			char reason[128], buf[NOTIF_TEXT_MAX];
+			ra_wrap_text(error_message ? error_message : "unknown error",
+				reason, sizeof(reason), 26, 3);
+			snprintf(buf, sizeof(buf), "RetroAchievements\n\nLogin failed:\n%s", reason);
+			ra_notify_urgent(buf, 4000);
+		}
 	}
 }
 
@@ -1592,8 +1672,6 @@ static void ra_hash_message(const char *msg)
 
 void achievements_init(void)
 {
-	ra_log_open();
-
 	// Install crash handlers to capture backtraces
 	signal(SIGSEGV, ra_crash_handler);
 	signal(SIGBUS,  ra_crash_handler);
@@ -1720,9 +1798,292 @@ static void ra_update_user_agent(void)
         }
 }
 
+// ---------------------------------------------------------------------------
+// Savestate progress sync (see achievements.h)
+//
+// Core event word at byte 0x48 of the RA header (FPGA → ARM), same layout in
+// every core (0x20-0x38 are taken by some cores' debug words, 0x40 is the ARM
+// config), written in each flush before the response header:
+//   [31:0]  frame tag: the capture these counters were latched with
+//   [39:32] save_seq   (completed saves, cumulative, never reset)
+//   [47:40] load_seq   (completed loads that reached the restore phase)
+//   [49:48] save_slot  (slot of the most recent save)
+//   [51:50] load_slot  (slot of the most recent load)
+//   [52]    last_was_load (orders a save+load pair between two captures)
+//   [53]    paused: capture taken while the core was held (OSD pause etc.)
+//   [54]    ss_events: the core reports savestate operations (bits 52:32 valid)
+//   [63:56] marker 0x53
+// ---------------------------------------------------------------------------
+#define RA_SS_EVT_OFFSET  0x48
+#define RA_SS_EVT_MARKER  0x53
+#define RA_SS_SLOTS       4
+#define RA_SS_FP_BYTES    (32 * 1024)   // state prefix hashed (CPU/PPU internals + start of RAM)
+#define RA_SS_FILE_MAGIC  0x53534152u   // "RASS"
+#define RA_SS_FILE_VER    1u
+
+typedef struct {
+	uint8_t *blob;          // rc_client_serialize_progress() output
+	uint32_t size;
+	uint64_t fp;            // fingerprint of the state the blob belongs to
+	char     path[1024];    // SD state file waiting for its ".ra" companion
+	int      write_pending;
+} ra_ss_slot_t;
+
+typedef struct __attribute__((packed)) {
+	uint32_t magic;
+	uint32_t version;
+	uint64_t fp;
+	uint32_t size;
+} ra_ss_file_hdr_t;
+
+static ra_ss_slot_t s_ss[RA_SS_SLOTS];
+static int     s_ss_supported = 0;  // the core reports savestate events
+static int     s_ss_baseline  = 0;  // counters below are valid for this session
+static uint8_t s_ss_save_seq  = 0;
+static uint8_t s_ss_load_seq  = 0;
+
+static void ra_ss_session_reset(void)
+{
+	// Re-baseline on the next frame: events from before this point (previous
+	// game, the load itself) must not be replayed against the new session.
+	s_ss_baseline = 0;
+}
+
+static void ra_ss_slot_clear(ra_ss_slot_t *s)
+{
+	free(s->blob);
+	s->blob = NULL;
+	s->size = 0;
+	s->fp = 0;
+	s->path[0] = 0;
+	s->write_pending = 0;
+}
+
+// FNV-1a over the slot header's size word and the first RA_SS_FP_BYTES of the
+// state. Skips the 32-bit save counter at offset 0: process_ss() overwrites it
+// with 0xFFFFFFFF after loading a state from SD. Returns 0 for an empty slot.
+static int ra_ss_fingerprint(int slot, uint64_t *fp)
+{
+	uint32_t base = 0, size = 0;
+	user_io_get_ss_region(&base, &size);
+	if (!base || !size || slot < 0 || slot >= RA_SS_SLOTS) return 0;
+
+	static uint8_t buf[RA_SS_FP_BYTES + 8];
+	uint32_t len = sizeof(buf);
+	if (len > size) len = size;
+	if (!shmem_get(base + (uint32_t)slot * size, len, buf)) return 0;
+	if (((const uint32_t *)buf)[1] == 0) return 0;
+
+	uint64_t h = 0xcbf29ce484222325ULL;
+	for (uint32_t i = 4; i < len; i++) {
+		h ^= buf[i];
+		h *= 0x100000001b3ULL;
+	}
+	*fp = h;
+	return 1;
+}
+
+// Write "<state>.ra" once the in-memory snapshot is the one for the state the
+// core just wrote to SD (process_ss can poll the slot before we have seen the
+// save event, so the pairing is re-checked by fingerprint, not by timing).
+static void ra_ss_try_write(int slot)
+{
+	ra_ss_slot_t *s = &s_ss[slot];
+	if (!s->write_pending || !s->blob) return;
+	uint64_t fp;
+	if (!ra_ss_fingerprint(slot, &fp) || fp != s->fp) return;
+
+	char name[1100];
+	snprintf(name, sizeof(name), "%s.ra", s->path);
+	uint32_t total = sizeof(ra_ss_file_hdr_t) + s->size;
+	uint8_t *out = (uint8_t *)malloc(total);
+	if (!out) return;
+	ra_ss_file_hdr_t *h = (ra_ss_file_hdr_t *)out;
+	h->magic = RA_SS_FILE_MAGIC;
+	h->version = RA_SS_FILE_VER;
+	h->fp = s->fp;
+	h->size = s->size;
+	memcpy(out + sizeof(*h), s->blob, s->size);
+	int ok = FileSave(name, out, (int)total) == (int)total;
+	free(out);
+	s->write_pending = 0;
+	RA_LOG("SS: slot %d progress %s %s (%u bytes)", slot + 1, ok ? "written to" : "FAILED to write", name, total);
+}
+
+#ifdef HAS_RCHEEVOS
+static void ra_ss_on_save(int slot)
+{
+	ra_ss_slot_t *s = &s_ss[slot];
+	uint64_t fp;
+	if (!ra_ss_fingerprint(slot, &fp)) {
+		RA_LOG("SS: save slot %d -- state not readable in DDR, no progress snapshot", slot + 1);
+		free(s->blob); s->blob = NULL; s->size = 0;
+		return;
+	}
+	size_t sz = rc_client_progress_size(g_client);
+	uint8_t *b = sz ? (uint8_t *)malloc(sz) : NULL;
+	if (!b || rc_client_serialize_progress_sized(g_client, b, sz) != RC_OK) {
+		RA_LOG("SS: save slot %d -- serialize_progress failed (size=%u)", slot + 1, (unsigned)sz);
+		free(b);
+		free(s->blob); s->blob = NULL; s->size = 0;
+		return;
+	}
+	free(s->blob);
+	s->blob = b;
+	s->size = (uint32_t)sz;
+	s->fp = fp;
+	RA_LOG("SS: save slot %d -> progress snapshot %u bytes (state fp %016llx)",
+		slot + 1, (unsigned)sz, (unsigned long long)fp);
+	ra_ss_try_write(slot);
+}
+
+static void ra_ss_on_load(int slot)
+{
+	ra_ss_slot_t *s = &s_ss[slot];
+	if (rc_client_get_hardcore_enabled(g_client)) {
+		// Unreachable by design (the core blocks loads in hardcore). Never
+		// restore progress in hardcore; just drop any delta across the load.
+		RA_LOG("SS: load slot %d while hardcore is on -- runtime reset, no restore", slot + 1);
+		rc_client_deserialize_progress(g_client, NULL);
+		return;
+	}
+	uint64_t fp = 0;
+	int have_fp = ra_ss_fingerprint(slot, &fp);
+	if (s->blob && have_fp && fp == s->fp) {
+		int res = rc_client_deserialize_progress_sized(g_client, s->blob, s->size);
+		if (res == RC_OK) {
+			RA_LOG("SS: load slot %d -> progress restored from its save (%u bytes, fp %016llx)",
+				slot + 1, s->size, (unsigned long long)fp);
+			return;
+		}
+		RA_LOG("SS: load slot %d -- deserialize_progress failed (%d), runtime reset", slot + 1, res);
+	} else {
+		RA_LOG("SS: load slot %d -- no snapshot for this state (have=%d fp_ok=%d), runtime reset",
+			slot + 1, s->blob ? 1 : 0, (have_fp && s->blob && fp == s->fp) ? 1 : 0);
+	}
+	// Same as a state without achievement data in RetroArch: every trigger
+	// back to WAITING, no delta spanning the load.
+	rc_client_deserialize_progress(g_client, NULL);
+}
+#endif
+
+static int s_ss_paused_logged = 0;
+
+int achievements_ss_frame(void *map, uint32_t resp_frame)
+{
+#ifdef HAS_RCHEEVOS
+	if (!map || !g_client || !g_game_loaded) return 0;
+
+	const volatile uint32_t *w = (const volatile uint32_t *)((const uint8_t *)map + RA_SS_EVT_OFFSET);
+	uint32_t tag = w[0];
+	uint32_t ev  = w[1];
+	if (w[0] != tag) return 0;                     // torn: the next frame carries the same counters
+	if ((ev >> 24) != RA_SS_EVT_MARKER) return 0;  // core without the event word
+	if (tag != resp_frame) return 0;               // a newer flush is in progress
+
+	int paused = (ev >> 21) & 1;
+	if (paused != s_ss_paused_logged) {
+		s_ss_paused_logged = paused;
+		RA_LOG("SS: core %s -- frames %s", paused ? "paused" : "resumed",
+			paused ? "idle (not evaluated)" : "evaluated again");
+	}
+
+	if (!((ev >> 22) & 1)) return paused;          // no savestate events from this core
+
+	if (!s_ss_supported) {
+		s_ss_supported = 1;
+		RA_LOG("SS: core reports savestate events -- progress follows save/load");
+	}
+
+	uint8_t sv = ev & 0xFF;
+	uint8_t ld = (ev >> 8) & 0xFF;
+	int sv_slot = (ev >> 16) & 3;
+	int ld_slot = (ev >> 18) & 3;
+	int last_was_load = (ev >> 20) & 1;
+
+	if (!s_ss_baseline) {
+		s_ss_save_seq = sv;
+		s_ss_load_seq = ld;
+		s_ss_baseline = 1;
+		return paused;
+	}
+
+	int new_save = sv != s_ss_save_seq;
+	int new_load = ld != s_ss_load_seq;
+	if ((uint8_t)(sv - s_ss_save_seq) > 1 || (uint8_t)(ld - s_ss_load_seq) > 1)
+		RA_LOG("SS: missed events (save %u->%u, load %u->%u), acting on the latest only",
+			s_ss_save_seq, sv, s_ss_load_seq, ld);
+	s_ss_save_seq = sv;
+	s_ss_load_seq = ld;
+
+	if (new_save && new_load && last_was_load) {
+		ra_ss_on_save(sv_slot);
+		ra_ss_on_load(ld_slot);
+	} else if (new_save && new_load) {
+		ra_ss_on_load(ld_slot);
+		ra_ss_on_save(sv_slot);
+	} else if (new_save) {
+		ra_ss_on_save(sv_slot);
+	} else if (new_load) {
+		ra_ss_on_load(ld_slot);
+	}
+	return paused;
+#else
+	(void)map; (void)resp_frame;
+	return 0;
+#endif
+}
+
+void achievements_ss_files_reset(void)
+{
+	for (int i = 0; i < RA_SS_SLOTS; i++) ra_ss_slot_clear(&s_ss[i]);
+}
+
+void achievements_ss_file_loaded(int slot, const char *ss_path)
+{
+	if (slot < 0 || slot >= RA_SS_SLOTS || !ss_path) return;
+	ra_ss_slot_t *s = &s_ss[slot];
+	ra_ss_slot_clear(s);
+
+	char name[1100];
+	snprintf(name, sizeof(name), "%s.ra", ss_path);
+	int total = FileExists(name, 0) ? FileLoad(name, NULL, 0) : 0;
+	if (total <= (int)sizeof(ra_ss_file_hdr_t) || total > 4 * 1024 * 1024) return;
+
+	uint8_t *in = (uint8_t *)malloc(total);
+	if (!in) return;
+	if (FileLoad(name, in, total) != total) { free(in); return; }
+	const ra_ss_file_hdr_t *h = (const ra_ss_file_hdr_t *)in;
+	if (h->magic != RA_SS_FILE_MAGIC || h->version != RA_SS_FILE_VER ||
+	    h->size != (uint32_t)total - sizeof(*h)) {
+		RA_LOG("SS: %s ignored (bad header)", name);
+		free(in);
+		return;
+	}
+	s->blob = (uint8_t *)malloc(h->size);
+	if (s->blob) {
+		memcpy(s->blob, in + sizeof(*h), h->size);
+		s->size = h->size;
+		s->fp = h->fp;
+		RA_LOG("SS: slot %d progress loaded from %s (%u bytes, fp %016llx)",
+			slot + 1, name, s->size, (unsigned long long)s->fp);
+	}
+	free(in);
+}
+
+void achievements_ss_file_written(int slot, const char *ss_path)
+{
+	if (slot < 0 || slot >= RA_SS_SLOTS || !ss_path) return;
+	ra_ss_slot_t *s = &s_ss[slot];
+	snprintf(s->path, sizeof(s->path), "%s", ss_path);
+	s->write_pending = 1;
+	ra_ss_try_write(slot);  // no-op until the save event for this state is seen
+}
+
 void achievements_load_game(const char *rom_path, uint32_t crc32)
 {
         if (!g_active_handler) return;
+        ra_ss_session_reset();
 
         // Virtual Boy: the OSD offers auxiliary loads without the config-store
         // flag (VBT brightness tables, TAS movies) that also land here. Only a
@@ -1855,6 +2216,10 @@ void achievements_load_game(const char *rom_path, uint32_t crc32)
                 } else {
                         RA_LOG("Not logged in — game identified but achievements unavailable.");
                         RA_LOG("MD5: %s (can verify at retroachievements.org)", g_rom_md5);
+                        if (!g_has_credentials)
+                                ra_notify_urgent("RetroAchievements\n\n"
+                                        "Username/password missing\n"
+                                        "Check retroachievements.cfg", 4000);
                 }
         }
 #endif
@@ -1908,14 +2273,21 @@ static int ra_save_io_active(void)
 }
 
 // ---------------------------------------------------------------------------
-// Main-loop stall probe (debug=1 only)
+// Main-loop stall probe (debug=1 + stall_log=1)
 //
 // The main loop also serves time-critical core I/O between polls — notably
 // PSX CD sectors, fetched on demand (~1 per 6.7ms at 2x); one served late
 // pauses the whole core. The probe times each achievements_poll and the gap
 // since the previous one (the rest of the loop: user_io_poll with the sector
 // transfers, input, UI) and logs every call that could have starved it.
+//
+// Opt-in on top of debug=1: the thresholds are tuned for PSX, and a heavy set
+// keeps every achievements_poll above them on other cores — SMW's two sets
+// cost ~2.5ms per frame, so one STALL line per frame, ~40MB of /tmp (RAM) per
+// hour, burying the rest of the log.
 // ---------------------------------------------------------------------------
+
+static inline int ra_probe_on(void) { return g_ra_debug && g_stall_log; }
 
 #define RA_STALL_POLL_US 1500  // achievements_poll itself
 #define RA_STALL_GAP_US  4000  // rest of the main loop between two polls
@@ -1936,7 +2308,7 @@ static inline uint64_t ra_now_us(void)
 
 uint64_t achievements_probe_begin(void)
 {
-	return g_ra_debug ? ra_now_us() : 0;
+	return ra_probe_on() ? ra_now_us() : 0;
 }
 
 void achievements_probe_end(int section, uint64_t begin)
@@ -1968,9 +2340,9 @@ static void ra_poll_impl(void)
 
 	// Always pump HTTP responses (even if mirror not validated yet,
 	// because login/game-load responses need to be processed)
-	uint64_t t_probe = g_ra_debug ? ra_now_us() : 0;
+	uint64_t t_probe = ra_probe_on() ? ra_now_us() : 0;
 	ra_http_poll();
-	if (g_ra_debug) {
+	if (ra_probe_on()) {
 		uint64_t t = ra_now_us();
 		s_probe_http_us = (uint32_t)(t - t_probe);
 		t_probe = t;
@@ -1978,7 +2350,7 @@ static void ra_poll_impl(void)
 
 	// Show queued OSD notifications (achievement popups, etc.)
 	ra_osd_poll();
-	if (g_ra_debug) s_probe_osd_us = (uint32_t)(ra_now_us() - t_probe);
+	if (ra_probe_on()) s_probe_osd_us = (uint32_t)(ra_now_us() - t_probe);
 
 	// RC_CLIENT_EVENT_RESET: the runtime asked for a system reset (hardcore
 	// enabled with a game loaded) and stays disabled until rc_client_reset
@@ -2191,7 +2563,7 @@ static void ra_poll_impl(void)
 
 void achievements_poll(void)
 {
-	if (!g_ra_debug) {
+	if (!ra_probe_on()) {
 		ra_poll_impl();
 		return;
 	}
@@ -2259,6 +2631,7 @@ void achievements_poll(void)
 void achievements_unload_game(void)
 {
         if (!g_active_handler) return;
+        ra_ss_session_reset();
 
         RA_LOG("--- Game Unload ---");
         RA_LOG("Stats: %u frames processed, %u skipped", g_frames_processed, g_frames_skipped);
@@ -2348,6 +2721,10 @@ void achievements_notify_core_reset(void)
 void achievements_notify_state_loaded(void)
 {
         if (!g_active_handler) return;
+        // The core reports the load itself (and which slot), so the progress
+        // saved with that state is restored by achievements_ss_frame(). Resetting
+        // here as well would wipe it.
+        if (s_ss_supported) return;
 
 #ifdef HAS_RCHEEVOS
         if (!g_client || !g_game_loaded) return;
@@ -2427,6 +2804,21 @@ int achievements_rtquery_enabled(void)
 	return g_rtquery_enabled;
 }
 
+int achievements_chain_prefetch(void)
+{
+	return g_chain_prefetch;
+}
+
+int achievements_eval_skip(void)
+{
+	return g_eval_skip;
+}
+
+int achievements_eval_yield_us(void)
+{
+	return g_eval_yield_us;
+}
+
 int achievements_gba_reset_ram(void)
 {
 	return g_gba_reset_ram;
@@ -2468,6 +2860,11 @@ int achievements_n64_snapshot_enabled(void)
 int achievements_psx_blanking_sync(void)
 {
 	return g_psx_blanking_sync;
+}
+
+int achievements_snes_sni_guard(void)
+{
+	return g_snes_sni_guard;
 }
 
 int achievements_watch_list(const uint32_t **addrs)

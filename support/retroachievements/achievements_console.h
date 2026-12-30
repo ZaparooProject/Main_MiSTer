@@ -6,6 +6,13 @@
 
 #ifdef HAS_RCHEEVOS
 #include "rc_client.h"
+
+// rc_client_do_frame for the CD cores (PSX, Saturn, MegaCD, PCE-CD, NeoGeo CD):
+// times it and serves the core's CD requests between triggers when it runs
+// long (retroachievements.cfg eval_yield_us; ra_eval_yield.cpp).
+void ra_do_frame_yield(rc_client_t* client);
+// Log "EVAL(<tag>)" with the window's do_frame time and yield stats, then clear.
+void ra_eval_yield_log(const char* tag);
 #endif
 
 // Common console state structure for Selective Address consoles
@@ -124,8 +131,10 @@ int seladdr_frame_evaluable(void *map, const char *console_name);
 void gba_dump_trigger(uint32_t ach_id);
 
 // Print the rolling value-cache window captured by the Selective Address
-// handlers (see trigger_dump). Call from the achievement-triggered event so a
-// false unlock can be traced to the exact address and frame that moved.
+// handlers (see trigger_dump). Call from the achievement-triggered and
+// leaderboard-submitted events so a false trigger can be traced to the exact
+// address and frame that moved. The window is printed again a few frames later,
+// which is what tells a one-frame false read from a real change in RAM.
 void seladdr_trigdump_report(uint32_t ach_id, const char *title);
 
 #endif // ACHIEVEMENTS_CONSOLE_H
