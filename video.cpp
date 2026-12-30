@@ -32,6 +32,7 @@
 #include "support.h"
 #include "support/arcade/mra_loader.h"
 #include "support/zaparoo/alt_launcher.h"
+#include "support/zaparoo/scaler_trim.h"
 #include "lib/imlib2/Imlib2.h"
 #include "lib/md5/md5.h"
 
@@ -2306,6 +2307,8 @@ static void set_vrr_mode()
 	if (is_menu()) use_vrr = 0;
 }
 
+#include "support/zaparoo/scaler_trim.inc"
+
 static void video_set_mode(vmode_custom_t *v, double Fpix)
 {
 	PROFILE_FUNCTION();
@@ -2401,6 +2404,7 @@ static void video_set_mode(vmode_custom_t *v, double Fpix)
 
 	printf("Fpix=%f\n", v_cur.Fpix);
 	DisableIO();
+	scaler_trim_mode_sent(v_fix);
 
 	hdmi_config_set_mode(&v_cur);
 

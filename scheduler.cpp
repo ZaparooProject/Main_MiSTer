@@ -11,6 +11,7 @@
 #include "profiling.h"
 #include "video.h"
 #include "support/zaparoo/alt_launcher.h"
+#include "support/zaparoo/crt_settings.h"
 #include "support/retroachievements/retroachievements.h"
 
 static cothread_t co_scheduler = nullptr;
@@ -38,6 +39,7 @@ static void scheduler_co_poll(void)
 			frame_timer();
 			input_poll(0);
 			alt_launcher_poll();
+			crt_scaler_trim_poll();
 			zaparoo_poll();
 			ra_poll();
 			video_poll();
