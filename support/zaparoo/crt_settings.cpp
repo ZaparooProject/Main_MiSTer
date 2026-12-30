@@ -399,8 +399,8 @@ void crt_scaler_trim_poll(void)
 	}
 
 	// The words are blanked on the way into a CRT session and come back with
-	// the frontend's first frame. Holding the last trim over that gap saves
-	// the output two mode changes.
+	// the frontend's first frame. Holding the last trim for up to a second
+	// over that gap saves the output two mode changes.
 	const uint32_t w[3] = { words[0], words[1], words[2] };
 	ScalerTrim now;
 	if (scaler_trim_decode(w, &now))
@@ -418,7 +418,7 @@ void crt_scaler_trim_poll(void)
 		trim = {};
 	}
 
-	// Every time: a full mode set (hot-plug) drops the trim, and this only
-	// writes what differs from the core's state.
+	// Every time: a full mode set (hot-plug) or a change of the core's video
+	// drops the trim, and this only writes what differs from the core's state.
 	video_set_scaler_trim(trim);
 }

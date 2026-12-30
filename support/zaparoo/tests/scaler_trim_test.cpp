@@ -51,6 +51,14 @@ int main()
 	g = scaler_trim_apply(base, { 0, 0, 2, 0 }, 0);
 	assert(g.hact == 640);
 
+	// A width limit from the video settings holds, and the trim works from it.
+	ScalerGeometry border = base;
+	border.max_width = 600;
+	assert(scaler_trim_apply(border, { 0, 0, 0, 0 }, crt).max_width == 600);
+	assert(scaler_trim_apply(border, { 0, 0, -8, 0 }, crt).max_width == 525);
+	g = scaler_trim_apply(border, { 0, 0, 2, 0 }, crt);
+	assert(g.hact == 660 && g.max_width == 620);
+
 	// Right is a shorter front porch, left a longer one.
 	g = scaler_trim_apply(base, { 4, 0, 0, 0 }, crt);
 	assert(g.hfp == 14 && g.hbp == 86);
