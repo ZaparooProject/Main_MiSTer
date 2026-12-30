@@ -3169,7 +3169,6 @@ static void video_scaling_adjust(const VideoInfo *vi, const vmode_custom_t *vm)
 	{
 		spi_uio_cmd16(UIO_SETHEIGHT, 0);
 		spi_uio_cmd16(UIO_SETWIDTH, 0);
-		scaler_trim_width_sent(0);
 		return;
 	}
 
@@ -3215,7 +3214,6 @@ static void video_scaling_adjust(const VideoInfo *vi, const vmode_custom_t *vm)
 		{
 			spi_uio_cmd16(UIO_SETWIDTH, 0);
 		}
-		scaler_trim_width_sent(scrw < vm->item[1] ? scrw : 0);
 	}
 
 	minimig_set_adjust(2);

@@ -418,7 +418,7 @@ void crt_scaler_trim_poll(void)
 		trim = {};
 	}
 
-	// Every time: a full mode set (hot-plug) or a change of the core's video
-	// drops the trim, and this only writes what differs from the core's state.
+	// Every time: a full mode set (hot-plug) drops the trim, and this only
+	// writes what differs from the core's state.
 	video_set_scaler_trim(trim);
 }

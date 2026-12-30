@@ -23,9 +23,7 @@ struct ScalerGeometry
 	// Active, front porch, sync, back porch; horizontal then vertical.
 	int hact, hfp, hs, hbp;
 	int vact, vfp, vs, vbp;
-	// UIO_SETWIDTH, 0 = the whole active width. On the way in, the limit the
-	// video settings ask for (vscale_border).
-	int max_width;
+	int max_width; // UIO_SETWIDTH, 0 = the whole active width
 };
 
 // Above this line rate a display fed by the same output can lock to the
@@ -58,12 +56,11 @@ static inline ScalerGeometry scaler_trim_apply(ScalerGeometry g, const ScalerTri
 	const int native_w = (t.mode == 1) ? 720 : 352;
 	const int native_h = (t.mode == 2) ? 288 : 240;
 	const int hact = g.hact, vact = g.vact;
-	const int width = (g.max_width > 0 && g.max_width < hact) ? g.max_width : hact;
 
-	g.max_width = width < hact ? width : 0;
+	g.max_width = 0;
 	if (t.size < 0)
 	{
-		g.max_width = width + scaler_trim_round_div(width * t.size, 64);
+		g.max_width = hact + scaler_trim_round_div(hact * t.size, 64);
 	}
 	else if (t.size > 0 && line_hz > 0 && line_hz < SCALER_TRIM_WIDEN_MAX_LINE_HZ)
 	{
@@ -74,7 +71,6 @@ static inline ScalerGeometry scaler_trim_apply(ScalerGeometry g, const ScalerTri
 		g.hact += side * 2;
 		g.hfp -= side;
 		g.hbp -= side;
-		if (g.max_width) g.max_width += side * 2;
 	}
 
 	scaler_trim_shift(&g.hfp, &g.hbp, scaler_trim_round_div(t.h * hact, native_w), porch_h);
