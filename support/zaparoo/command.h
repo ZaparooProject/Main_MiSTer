@@ -7,6 +7,7 @@
 //   zaparoo_console <action> <nonce> [vt]   (handled by alt_launcher)
 //   zaparoo_kiosk    on|off|toggle          (persisted)
 //   zaparoo_frontend on|off|toggle          (persisted)
+//   zaparoo_frontend_kiosk on|off           (sent by the running frontend)
 //   zaparoo_osd      open|close|toggle      (session-only kiosk bypass)
 //   zaparoo_save                            (force the core to write its save)
 //   zaparoo_mount    <pos> [path]          (disk swap, 1-based, no path ejects)
