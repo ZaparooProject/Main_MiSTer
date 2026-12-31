@@ -35,6 +35,7 @@
 #include "scheduler.h"
 #include "shmem.h"
 #include "smbus.h"
+#include "token_write.h"
 #include "user_io.h"
 #include "video.h"
 
@@ -1460,6 +1461,7 @@ void alt_launcher_poll(void)
 
 bool alt_launcher_shutdown(void)
 {
+	token_write_abort();
 	fflush(stdout);
 	if (!s_pid)
 	{

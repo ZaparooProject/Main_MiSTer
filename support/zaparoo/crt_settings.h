@@ -62,6 +62,11 @@ void crt_offsets_apply_live(int h, int v, uint8_t mode);
 // 0x5A52 into word1; matched releases will replace this layout wholesale.
 void crt_hsize_apply_live(int s);
 
+// With vga_scaler=1 the analog pins carry the scaler's output, which none of
+// the words above reach. Follows them, whoever wrote them, and repeats the
+// trims on the scaler's own mode (scaler_trim.h).
+void crt_scaler_trim_poll(void);
+
 // Main-drawn alignment pattern published into DDR slot 0 so centering can
 // be adjusted without a running frontend. unpublish returns the core to
 // its default pattern.

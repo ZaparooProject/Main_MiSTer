@@ -466,6 +466,7 @@ int user_io_get_joy_transl()
 static int use_cheats = 0;
 static uint32_t ss_base = 0;
 static uint32_t ss_size = 0;
+void user_io_get_ss_region(uint32_t *base, uint32_t *size) { *base = ss_base; *size = ss_size; } // RA
 static uint32_t uart_speeds[13] = {};
 static char uart_speed_labels[13][32] = {};
 static uint32_t midi_speeds[13] = {};
@@ -760,7 +761,7 @@ static void parse_config()
 				substrcpy(ext, p, 1);
 				while (strlen(ext) % 3) strcat(ext, " ");
 
-				if (FileLoadConfig(str, str, sizeof(str)) && str[0])
+				if ((FileLoadConfig(str, str, sizeof(str)) && str[0]) || (is_mac_scsi_family() && mac_default_image(p[2] - '0', ext, str, sizeof(str))))
 				{
 					int idx = p[2] - '0';
 					StoreIdx_S(idx, str);
@@ -1312,6 +1313,10 @@ void user_io_init(const char *path, const char *xml)
 	sgi_enet_stop();
 	decalpha_enet_stop();
 	xl1200_enet_stop();
+	bebox_enet_stop();
+	skinkmax_enet_stop();
+	skinkmax_share_stop();
+	pentium_enet_stop();
 
 	// we need to set the directory to where the XML file (MRA) is
 	// not the RBF. The RBF will be in arcade, which the user shouldn't
@@ -1435,8 +1440,12 @@ void user_io_init(const char *path, const char *xml)
 	is_sgi_family();
 	is_decalpha();
 	is_xl1200();
+	is_bebox();
+	is_skinkmax();
+	is_pentium_pc();
 	is_marty();
 	is_pcfx();
+	is_playdia();
 	is_apple3();
 	is_pc88();
 	is_st();
@@ -1535,6 +1544,17 @@ void user_io_init(const char *path, const char *xml)
 				if (is_sgi_family()) sgi_enet_start();
 				if (is_decalpha()) decalpha_enet_start();
 				if (is_xl1200()) xl1200_enet_start();
+				if (is_bebox()) bebox_enet_start();
+				if (is_skinkmax())
+				{
+					skinkmax_enet_start();
+					skinkmax_share_start();
+				}
+				if (is_pentium_pc())
+				{
+					pentium_enet_start();
+					pentium_reset();
+				}
 
 				if (xml && isXmlName(xml) == 1)
 				{
@@ -1672,6 +1692,7 @@ void user_io_init(const char *path, const char *xml)
 		user_io_send_rtc(3);
 		if (is_marty() && xml && isXmlName(xml) == 2) marty_mgl_premount();
 		if (is_pcfx() && xml && isXmlName(xml) == 2) pcfx_mgl_premount();
+		if (is_playdia() && xml && isXmlName(xml) == 2) playdia_mgl_premount();
 
 		// release reset
 		if (!is_minimig() && !is_st()) user_io_status_set("[0]", 0);
@@ -1893,6 +1914,7 @@ int process_ss(const char *rom_name, int enable)
 		uint32_t len = ss_size;
 		uint32_t map_addr = ss_base;
 		fileTYPE f = {};
+		ra_ss_reset();
 
 		// Apple-II: per-game savestates, keyed by the game disk.
 		const char *ss_media = rom_name;
@@ -1954,6 +1976,7 @@ int process_ss(const char *rom_name, int enable)
 						int ret = FileReadAdv(&f, base[i], len);
 						FileClose(&f);
 						printf("process_ss: read %d bytes from file: %s\n", ret, ss_name);
+						ra_ss_loaded(i, ss_name);
 					}
 				}
 				*(uint32_t*)(base[i]) = 0xFFFFFFFF;
@@ -1992,6 +2015,7 @@ int process_ss(const char *rom_name, int enable)
 					*ss_sufx = i + '1';
 					int ret = FileSave(ss_name, base[i], size);
 					if (ret) printf("Wrote %d bytes to file: %s\n", ret, ss_name);
+					if (ret) ra_ss_written(i, ss_name);
 				}
 			}
 		}
@@ -2182,6 +2206,7 @@ int user_io_file_mount(const char *name, unsigned char index, char pre, int pre_
 				if (ret) ret = decalpha_mount_hook(index, name, &sd_image[index], &writable);
 			if (ret) ret = next_mount_hook(index, name, &sd_image[index], &writable);
 				if (ret) ret = a3_mount_hook(index, name, &sd_image[index], &writable);
+				if (ret) ret = pentium_mount_hook(index, name, &sd_image[index], &writable);
 
 				// Falcon SCSI slots: image registration, CD cue/bin translation (support/falcon)
 				if (ret) ret = falcon_scsi_mount_hook(index, name, &sd_image[index], &writable);
@@ -2205,6 +2230,7 @@ int user_io_file_mount(const char *name, unsigned char index, char pre, int pre_
 	{
 		FileClose(&sd_image[index]);
 		c64_closeGCR(index);
+		iigs_unmount(index);
 		mac_cdrom_unmount(index);
 		sun_unmount(index);
 		firebeat_unmount(index);
@@ -2214,6 +2240,7 @@ int user_io_file_mount(const char *name, unsigned char index, char pre, int pre_
 		decalpha_unmount(index);
 		next_unmount(index);
 		a3_unmount(index);
+		pentium_unmount(index);
 		falcon_scsi_unmount(index);
 		st_fdd_unmount(index);
 	}
@@ -2281,7 +2308,11 @@ int user_io_file_mount(const char *name, unsigned char index, char pre, int pre_
 	DisableIO();
 
 	// notify core of possible sd image change
-	spi_uio_cmd8(UIO_SET_SDSTAT, (1 << index) | (writable ? 0 : 0x80));
+	// Slots 8 and up need the high byte: cut to 8 bits, the notice is 0, which
+	// hps_io takes as a mount of slot 0. Bit 7 stays the read-only flag.
+	const uint16_t sdstat = (1 << index) | (writable ? 0 : 0x80);
+	if (index < 8) spi_uio_cmd8(UIO_SET_SDSTAT, sdstat);
+	else spi_uio_cmd16(UIO_SET_SDSTAT, sdstat);
 	return ret ? 1 : 0;
 }
 
@@ -3104,7 +3135,7 @@ void user_io_send_buttons(char force)
 	if (cfg.csync) map |= CONF_CSYNC;
 	if (cfg.vga_mode_int == 1) map |= CONF_YPBPR;
 	if (cfg.forced_scandoubler) map |= CONF_FORCED_SCANDOUBLER;
-	if (cfg.hdmi_audio_96k) map |= CONF_AUDIO_96K;
+	if (video_audio_96k()) map |= CONF_AUDIO_96K;
 	if (cfg.dvi_mode == 1) map |= CONF_DVI;
 	if (cfg.hdmi_limited & 1) map |= CONF_HDMI_LIMITED1;
 	if (cfg.hdmi_limited & 2) map |= CONF_HDMI_LIMITED2;
@@ -3133,6 +3164,7 @@ void user_io_send_buttons(char force)
 			if (is_pce()) pcecd_reset();
 			if (is_saturn()) saturn_reset();
 			if (is_x86() || is_pcxt() || is_pcat286()) x86_init();
+			if (is_pentium_pc()) pentium_reset();
 			if (is_st()) tos_reset(0);
 			if (is_3do()) p3do_reset();
 			ResetUART();
@@ -3226,6 +3258,7 @@ void user_io_poll()
 	{
 		mdplus_poll(); // MD+ CDDA poll
 
+		ra_sd_poll([]() { // RA also calls this loop between achievements
 		for (int i = 0; i < 4; i++)
 		{
 			int disk = -1;
@@ -3512,6 +3545,7 @@ void user_io_poll()
 			}
 			else break;
 		}
+		});
 	}
 
 	if (is_neogeo() && (!rtc_timer || CheckTimer(rtc_timer)))
@@ -4297,6 +4331,8 @@ unsigned char user_io_ext_idx(char *name, char* ext)
 
 			if (found)
 			{
+				// only 2 bits are sent to the core: all filters past the 4th share 3
+				if (idx > 3) idx = 3;
 				printf("%d\n", idx);
 				return idx;
 			}

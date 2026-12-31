@@ -76,6 +76,18 @@ bool zaparoo_mount(int pos, const char *path)
 		}
 	}
 
+	// These cores read the disc through their own reader, so an eject has to go
+	// through their setter too: the generic one leaves the old disc loaded.
+	if (is_marty() || is_pcfx() || is_playdia())
+	{
+		printf("zaparoo_mount: %d (%s, core slot %d) <- %s\n", pos, label, slot, p[0] ? p : "(eject)");
+		if (p[0]) StoreIdx_S(slot, p);
+		if (is_marty()) marty_set_image(slot, p);
+		else if (is_pcfx()) pcfx_set_image(slot, p);
+		else playdia_set_image(slot, p);
+		return true;
+	}
+
 	if (!p[0])
 	{
 		// user_io_file_mount's len == 0 branch closes the image and sends a
@@ -92,7 +104,7 @@ bool zaparoo_mount(int pos, const char *path)
 
 	// Dispatch mirrors the SC auto-mount path in user_io_init, not the OSD's,
 	// because the OSD version indexes off the highlighted menu row.
-	if (is_x86() || is_pcxt())
+	if (is_x86() || is_pcxt() || is_pcat286())
 	{
 		x86_set_image(slot, p);
 	}

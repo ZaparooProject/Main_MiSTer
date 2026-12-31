@@ -37,6 +37,13 @@
 #include "support/decalpha/decalpha.h"
 #include "support/decalpha/decalpha_enet.h"
 #include "support/xl1200/xl1200.h"
+#include "support/bebox/bebox.h"
+#include "support/bebox/bebox_enet.h"
+#include "support/skinkmax/skinkmax.h"
+#include "support/skinkmax/skinkmax_enet.h"
+#include "support/skinkmax/skinkmax_share.h"
+#include "support/pentium/pentium.h"
+#include "support/pentium/pentium_enet.h"
 
 // Archie support
 #include "support/archie/archie.h"
@@ -106,6 +113,7 @@
 
 // NEC PC-FX support
 #include "support/pcfx/pcfx.h"
+#include "support/playdia/playdia.h"
 
 // VideoBrain support
 #include "support/videobrain/videobrain.h"

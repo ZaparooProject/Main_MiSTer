@@ -131,7 +131,7 @@ static int neogeo_poll(void *map, void *client, int game_loaded)
 			g_neogeo_boot_zero = 1;
 			g_neogeo_state.collecting = 1;
 			ra_snes_addrlist_begin_collect();
-			rc_client_do_frame(rc_client);
+			ra_do_frame_yield(rc_client);
 			g_neogeo_state.collecting = 0;
 			int changed = ra_snes_addrlist_end_collect(map);
 			if (changed) {
@@ -163,7 +163,7 @@ static int neogeo_poll(void *map, void *client, int game_loaded)
 			g_neogeo_state.resolve_pass++;
 			g_neogeo_state.collecting = 1;
 			ra_snes_addrlist_begin_collect();
-			rc_client_do_frame(rc_client);
+			ra_do_frame_yield(rc_client);
 			g_neogeo_state.collecting = 0;
 			int changed = ra_snes_addrlist_end_collect(map);
 			if (changed && g_neogeo_state.resolve_pass < 4) {
@@ -201,7 +201,7 @@ static int neogeo_poll(void *map, void *client, int game_loaded)
 
 				// Skip frames whose VALCACHE ordering is unconfirmed (see helper).
 				if (seladdr_frame_evaluable(map, "NeoGeo"))
-					rc_client_do_frame(rc_client);
+					ra_do_frame_yield(rc_client);
 
 				if (cleanup_frame) {
 					g_neogeo_state.collecting = 0;
@@ -226,6 +226,7 @@ static int neogeo_poll(void *map, void *client, int game_loaded)
 				+ (now.tv_nsec - g_neogeo_state.cache_time.tv_nsec) / 1e9;
 			double ms_per_cycle = (g_neogeo_state.game_frames > 0) ?
 				(elapsed * 1000.0 / g_neogeo_state.game_frames) : 0.0;
+			ra_eval_yield_log("NeoGeo");
 			ra_log_write("POLL(NeoGeo%s-SC): resp_frame=%u game_frames=%u elapsed=%.1fs ms/cycle=%.1f addrs=%d\n",
 				g_neogeo_is_cd ? "CD" : "",
 				g_neogeo_state.last_resp_frame, g_neogeo_state.game_frames, elapsed, ms_per_cycle,
@@ -245,7 +246,7 @@ static int neogeo_poll(void *map, void *client, int game_loaded)
 		g_neogeo_boot_zero = 1;
 		g_neogeo_state.collecting = 1;
 		ra_snes_addrlist_begin_collect();
-		rc_client_do_frame(rc_client);
+		ra_do_frame_yield(rc_client);
 		g_neogeo_state.collecting = 0;
 		int changed = ra_snes_addrlist_end_collect(map);
 		if (changed) {
@@ -288,7 +289,7 @@ static int neogeo_poll(void *map, void *client, int game_loaded)
 		g_neogeo_state.resolve_pass++;
 		g_neogeo_state.collecting = 1;
 		ra_snes_addrlist_begin_collect();
-		rc_client_do_frame(rc_client);
+		ra_do_frame_yield(rc_client);
 		g_neogeo_state.collecting = 0;
 		int changed = ra_snes_addrlist_end_collect(map);
 		if (changed && g_neogeo_state.resolve_pass < 4) {
@@ -329,7 +330,7 @@ static int neogeo_poll(void *map, void *client, int game_loaded)
 					ra_snes_addrlist_begin_collect();
 				}
 
-				rc_client_do_frame(rc_client);
+				ra_do_frame_yield(rc_client);
 
 				if (re_collect) {
 					g_neogeo_state.collecting = 0;
@@ -353,6 +354,7 @@ static int neogeo_poll(void *map, void *client, int game_loaded)
 			+ (now.tv_nsec - g_neogeo_state.cache_time.tv_nsec) / 1e9;
 		double ms_per_cycle = (g_neogeo_state.game_frames > 0) ?
 			(elapsed * 1000.0 / g_neogeo_state.game_frames) : 0.0;
+		ra_eval_yield_log("NeoGeo");
 		ra_log_write("POLL(NeoGeo%s): resp_frame=%u game_frames=%u elapsed=%.1fs ms/cycle=%.1f addrs=%d\n",
 			g_neogeo_is_cd ? "CD" : "",
 			g_neogeo_state.last_resp_frame, g_neogeo_state.game_frames, elapsed, ms_per_cycle,

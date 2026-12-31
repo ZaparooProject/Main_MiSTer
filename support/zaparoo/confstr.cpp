@@ -59,10 +59,10 @@ static char *strip_prefixes(char *p)
 }
 
 // Returns the row's own slot number, mirroring menu.cpp: a non-digit means
-// slot 0, except on x86/PCXT where the character is used as-is.
+// slot 0, except on x86/PCXT/PC-AT 286 where the character is used as-is.
 static int row_slot(const char *p, int idx)
 {
-	if ((p[idx] >= '0' && p[idx] <= '9') || is_x86() || is_pcxt()) return p[idx] - '0';
+	if ((p[idx] >= '0' && p[idx] <= '9') || is_x86() || is_pcxt() || is_pcat286()) return p[idx] - '0';
 	return 0;
 }
 

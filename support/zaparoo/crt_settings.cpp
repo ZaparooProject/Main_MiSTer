@@ -3,8 +3,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "cfg.h"
 #include "file_io.h"
+#include "hardware.h"
+#include "scaler_trim.h"
 #include "shmem.h"
+#include "user_io.h"
 
 static const char s_toml_rel[] = "zaparoo/frontend.toml";
 static const uint32_t s_native_addr = 0x3A000000u;
@@ -370,4 +374,51 @@ void crt_test_pattern_unpublish(void)
 bool crt_test_pattern_active(void)
 {
 	return s_pattern_active;
+}
+
+void crt_scaler_trim_poll(void)
+{
+	static volatile uint32_t *words = NULL;
+	static unsigned long next = 0;
+	static unsigned long release = 0;
+	static ScalerTrim trim = {};
+
+	if (!cfg.vga_scaler || !is_menu()) return;
+	if (next && !CheckTimer(next)) return;
+	next = GetTimer(16);
+	if (!next) next = 1;
+
+	if (!words)
+	{
+		words = (volatile uint32_t *)shmem_map(s_native_addr, 0x1000);
+		if (!words)
+		{
+			next = GetTimer(5000);
+			return;
+		}
+	}
+
+	// The words are blanked on the way into a CRT session and come back with
+	// the frontend's first frame. Holding the last trim for up to a second
+	// over that gap saves the output two mode changes.
+	const uint32_t w[3] = { words[0], words[1], words[2] };
+	ScalerTrim now;
+	if (scaler_trim_decode(w, &now))
+	{
+		trim = now;
+		release = 0;
+	}
+	else if (!release)
+	{
+		release = GetTimer(1000);
+		if (!release) release = 1;
+	}
+	else if (CheckTimer(release))
+	{
+		trim = {};
+	}
+
+	// Every time: a full mode set (hot-plug) drops the trim, and this only
+	// writes what differs from the core's state.
+	video_set_scaler_trim(trim);
 }

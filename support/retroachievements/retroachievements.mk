@@ -33,4 +33,7 @@ C_SRC += \
 	$(RCHEEVOS_DIR)/src/rhash/cdreader.c \
 	$(RCHEEVOS_DIR)/src/rhash/aes.c
 
+# ra_eval_yield.cpp runs between two evaluations without patching rcheevos.
+LFLAGS += -Wl,--wrap=rc_evaluate_trigger -Wl,--wrap=rc_evaluate_lboard
+
 DFLAGS += -I./$(RCHEEVOS_DIR)/include -I./$(RCHEEVOS_DIR)/src -I./$(RCHEEVOS_DIR)/src/rcheevos -DHAS_RCHEEVOS=1

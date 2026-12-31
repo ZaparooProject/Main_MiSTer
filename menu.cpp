@@ -54,6 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "support/zaparoo/alt_launcher_menu.h"
 #include "support/zaparoo/launcher_pages.h"
 #include "support/zaparoo/menu_rbf.h"
+#include "support/zaparoo/token_write.h"
 #include "support/retroachievements/retroachievements.h"
 #include "user_io.h"
 #include "debug.h"
@@ -270,6 +271,8 @@ enum MENU
 	MENU_ZAPAROO_KIOSK2,
 	MENU_ZAPAROO_AUTOSAVE1,
 	MENU_ZAPAROO_AUTOSAVE2,
+	MENU_ZAPAROO_WRITE1,
+	MENU_ZAPAROO_WRITE2,
 	// RetroAchievements list (support/retroachievements)
 	MENU_RA_LIST1,
 	MENU_RA_LIST2,
@@ -396,7 +399,7 @@ static const char *info_top = "\x80\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\
 static const char *info_bottom = "\x85\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x84";
 
 // file selection menu variables
-static char fs_pFileExt[13] = "xxx";
+static char fs_pFileExt[256] = "xxx";
 static uint32_t fs_ExtLen = 0;
 static uint32_t fs_Options;
 static uint32_t fs_MenuSelect;
@@ -407,15 +410,22 @@ static advancedButtonMap abm_edit_map = {};
 static advancedButtonMap *abm_edit_ptr = NULL;
 static int abm_dev_num = 0;
 
-static char* GetExt(char *ext)
+static char* GetExt(char *ext, int prefix_len)
 {
-	static char extlist[32];
+	static char extlist[128];
 	char *p = extlist;
+	extlist[1] = 0;
 
-	while (*ext) {
+	// each entry takes up to 4 characters and a terminator
+	while (*ext && (p - extlist) <= (int)sizeof(extlist) - 5) {
 		strcpy(p, ",");
 		strncat(p, ext, 3);
 		while (*(p + strlen(p) - 1) == ' ') *(p + strlen(p) - 1) = 0;
+		if (prefix_len + strlen(extlist + 1) > 29) {
+			if (p == extlist) p++;
+			*p = 0;
+			break;
+		}
 		if (strlen(ext) <= 3) break;
 		ext += 3;
 		p += strlen(p);
@@ -1868,6 +1878,8 @@ void HandleUI(void)
 		break;
 	}
 
+	token_write_page_watch(menustate == MENU_ZAPAROO_WRITE1 || menustate == MENU_ZAPAROO_WRITE2);
+
 	// Switch to current menu screen
 	switch (menustate)
 	{
@@ -2429,7 +2441,7 @@ void HandleUI(void)
 									strcat(s, " *.");
 									pos = s + strlen(s);
 									substrcpy(pos, p, 1);
-									strcpy(pos, GetExt(pos));
+									strcpy(pos, GetExt(pos, pos - s));
 								}
 							}
 							else if ((p[0] == 'S') && get_image_name(num))
@@ -2452,7 +2464,7 @@ void HandleUI(void)
 								}
 								pos = s + strlen(s);
 								substrcpy(pos, p, 1);
-								strcpy(pos, GetExt(pos));
+								strcpy(pos, GetExt(pos, pos - s));
 							}
 							MenuWrite(entry, s, menusub == selentry, d);
 
@@ -2863,7 +2875,7 @@ void HandleUI(void)
 						if (is_marty() && (ioctl_index == MARTY_SLOT_CARD)) fs_Options |= SCANO_SAVES;
 						if (is_pcfx() && (ioctl_index != PCFX_SLOT_CD)) fs_Options |= SCANO_SAVES;
 
-						if ((is_saturn() && !(fs_Options & SCANO_SAVES)) || is_pce() || is_megacd() || is_3do() || is_x86() || is_pcat286() || is_cdi() || (is_psx() && !(fs_Options & SCANO_SAVES)) || is_neogeo() || (is_marty() && ioctl_index == MARTY_SLOT_CD) || (is_pcfx() && ioctl_index == PCFX_SLOT_CD))
+						if ((is_saturn() && !(fs_Options & SCANO_SAVES)) || is_pce() || is_megacd() || is_3do() || is_x86() || is_pcat286() || is_cdi() || (is_psx() && !(fs_Options & SCANO_SAVES)) || is_neogeo() || (is_marty() && ioctl_index == MARTY_SLOT_CD) || (is_pcfx() && ioctl_index == PCFX_SLOT_CD) || (is_playdia() && ioctl_index == PLAYDIA_SLOT_CD))
 						{
 							//look for CHD too
 							if (!strcasestr(ext, "CHD"))
@@ -2987,6 +2999,7 @@ void HandleUI(void)
 									if (is_atari800() && !bit) atari800_reset();
 									if (is_atari5200() && !bit) atari5200_reset();
 									if (is_3do() && !bit) p3do_reset();
+									if (is_pentium_pc() && !bit) pentium_reset();
 									if (is_pcfx() && !ex && bit == PCFX_BIT_NEW_CARD) pcfx_new_card();
 									if (is_videobrain() && !ex && (bit == VIDEOBRAIN_BIT_NEW_TAPE || bit == VIDEOBRAIN_BIT_NEW_PRINTER)) videobrain_new_image(bit);
 									if (is_pcfx() && !ex && bit == PCFX_BIT_EJECT_CARD) pcfx_eject_card();
@@ -3265,6 +3278,10 @@ void HandleUI(void)
 			{
 				pcfx_set_image(ioctl_index, selPath);
 			}
+			else if (is_playdia())
+			{
+				playdia_set_image(ioctl_index, selPath);
+			}
 			else
 			{
 				user_io_set_index(user_io_ext_idx(selPath, fs_pFileExt) << 6 | (menusub + 1));
@@ -3302,6 +3319,11 @@ void HandleUI(void)
 				{
 					menumask |= (1ULL << ALT_LAUNCHER_MENUSUB);
 					MenuWrite(n++, " Frontend", menusub == ALT_LAUNCHER_MENUSUB, 0);
+				}
+				if (!is_menu() && zaparoo_core_installed())
+				{
+					menumask |= (1ULL << TOKEN_WRITE_MENUSUB);
+					MenuWrite(n++, " Write game to token       \x16", menusub == TOKEN_WRITE_MENUSUB, 0);
 				}
 
 				MenuWrite(n++, " Core                      \x16", menusub == 0, 0);
@@ -3538,6 +3560,12 @@ void HandleUI(void)
 
 			case ALT_LAUNCHER_MENUSUB:
 				reboot_req = 1;
+				break;
+
+			case TOKEN_WRITE_MENUSUB:
+				token_write_page_enter();
+				menustate = MENU_ZAPAROO_WRITE1;
+				menusub = 0;
 				break;
 
 			default:
@@ -6601,7 +6629,7 @@ void HandleUI(void)
 				char type = flist_SelectedItem()->de.d_type;
 				memcpy(name, flist_SelectedItem()->de.d_name, sizeof(name));
 
-				if ((fs_Options & SCANO_UMOUNT) && (is_megacd() || is_pce() || is_cdi() || is_neogeo() || (is_psx() && !(fs_Options & SCANO_SAVES)) || is_saturn() || is_3do() || (is_marty() && ioctl_index == MARTY_SLOT_CD) || (is_pcfx() && ioctl_index == PCFX_SLOT_CD)) && type == DT_DIR && strcmp(flist_SelectedItem()->de.d_name, ".."))
+				if ((fs_Options & SCANO_UMOUNT) && (is_megacd() || is_pce() || is_cdi() || is_neogeo() || (is_psx() && !(fs_Options & SCANO_SAVES)) || is_saturn() || is_3do() || (is_marty() && ioctl_index == MARTY_SLOT_CD) || (is_pcfx() && ioctl_index == PCFX_SLOT_CD) || (is_playdia() && ioctl_index == PLAYDIA_SLOT_CD)) && type == DT_DIR && strcmp(flist_SelectedItem()->de.d_name, ".."))
 				{
 					int len = strlen(selPath);
 					strcat(selPath, "/");
@@ -8666,6 +8694,25 @@ void HandleUI(void)
 		}
 		break;
 
+	case MENU_ZAPAROO_WRITE1:
+		helptext_idx = 0;
+		parentstate = menustate;
+		token_write_page_render(menusub, &menumask);
+		menustate = MENU_ZAPAROO_WRITE2;
+		break;
+
+	case MENU_ZAPAROO_WRITE2:
+		if (menu || select || back || left)
+		{
+			menustate = menu ? MENU_NONE1 : MENU_COMMON1;
+			menusub = TOKEN_WRITE_MENUSUB;
+		}
+		else if (token_write_page_changed())
+		{
+			menustate = MENU_ZAPAROO_WRITE1;
+		}
+		break;
+
 	case MENU_RA_LIST1:
 		helptext_idx = 0;
 		ra_list_render();
@@ -9820,7 +9867,9 @@ int menu_lightgun_cb(int idx, uint16_t type, uint16_t code, int value)
 	if (type == EV_ABS)
 	{
 		if (code == 0 && value) gun_x = value;
-		if (code == 1 && value != 1023) gun_y = value;
+		// Wiimote positions are now normalised sensor-bar coordinates; the
+		// input path filters missing tracking before calling this callback.
+		if (code == 1 && (value != 1023 || input[idx].quirk == QUIRK_WIIMOTE)) gun_y = value;
 	}
 
 	if (type == EV_KEY)

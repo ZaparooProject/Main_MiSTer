@@ -108,7 +108,7 @@ for f in d.get("files", []):
     if re.fullmatch(r"(achievements[^/]*|ra_[^/]*)\.(cpp|h)", p) or p.startswith("lib/rcheevos/") \
             or p in ("README.md", "retroachievements.cfg", "deploy.sh", "achievement.wav"):
         continue
-    print(f"--- {p} ({f[\"status\"]}, +{f[\"additions\"]} -{f[\"deletions\"]})")
+    print("--- {} ({}, +{} -{})".format(p, f["status"], f["additions"], f["deletions"]))
     print(f.get("patch", "(no patch text)"))
 '
 fi

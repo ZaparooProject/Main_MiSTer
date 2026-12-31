@@ -12,6 +12,17 @@ void ra_core_reset(void);
 // option's conf-string entry.
 void ra_status_option_set(int bit, int ex, const char *conf);
 void ra_save_io(void);
+
+// Savestate files: a new ROM's slots, a slot read from its file, a slot
+// written to it. RA keeps the achievement progress saved with each state.
+void ra_ss_reset(void);
+void ra_ss_loaded(int slot, const char *path);
+void ra_ss_written(int slot, const char *path);
+
+// Runs the block-request loop, and keeps it for user_io_cd_service(): a long
+// achievement evaluation holds up the main loop, and CD cores pause when a
+// sector is late. Passed as a lambda so the loop stays where upstream has it.
+void ra_sd_poll(void (*poll)(void));
 void ra_osd_enable(unsigned char mode);
 bool ra_cheats_blocked(bool notify);
 
