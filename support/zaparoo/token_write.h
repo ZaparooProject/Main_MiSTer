@@ -13,15 +13,18 @@ bool zaparoo_core_installed(void);
 
 // The "Write token" page: writes the running game to the next token held on a
 // reader, through Zaparoo Core. The requests run on their own thread, so the
-// OSD and the core keep going. enter() starts the write and leave() gives up
-// on it; render() only draws. tick() must run on every pass while the page is
-// open: it returns true when the page has to be drawn again, and a page that
-// stops ticking counts as closed. The single row is cancel or back.
+// OSD and the core keep going. enter() starts the write; render() only draws,
+// and changed() is true when it has to draw again. The single row is cancel or
+// back.
 void token_write_page_enter(void);
 void token_write_page_render(int menusub, uint64_t *menumask);
-bool token_write_page_tick(void);
-void token_write_page_leave(void);
+bool token_write_page_changed(void);
 
-// leave(), then a short wait for Core to drop the write. For a core load,
-// which restarts this process and takes the thread with it.
+// Runs on every OSD pass, and gives up on the write once the page is no longer
+// open. Hotkeys such as F7 and F11 switch pages without going through the
+// page's own state, so no single exit can do it.
+void token_write_page_watch(bool open);
+
+// Gives up on the write and waits a moment for Core to drop it. For a core
+// load, which restarts this process and takes the thread with it.
 void token_write_abort(void);

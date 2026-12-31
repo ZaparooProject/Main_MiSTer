@@ -23,6 +23,7 @@ static const uint64_t s_write_timeout = 50000;
 static const uint64_t s_request_timeout = 10000;
 static const uint64_t s_cancel_repeat = 200;
 static const uint64_t s_page_timeout = 2000;
+static const uint64_t s_abort_timeout = 2000;
 static const size_t s_response_max = 256 * 1024;
 
 enum write_state
@@ -37,7 +38,7 @@ enum write_state
 };
 
 // All below is shared with the thread and guarded by the mutex, except
-// s_drawn, which only the OSD uses. s_run numbers the page visits: a thread
+// s_drawn and s_open, which only the OSD uses. s_run numbers the page visits: a thread
 // working for an older one has been cancelled and may not publish.
 static pthread_mutex_t s_mutex = PTHREAD_MUTEX_INITIALIZER;
 static bool s_thread = false;
@@ -48,6 +49,7 @@ static write_state s_state = WRITE_BUSY;
 static std::string s_name;
 static uint32_t s_changes = 0;
 static uint32_t s_drawn = 0;
+static bool s_open = false;
 
 static uint64_t now_ms(void)
 {
@@ -146,7 +148,8 @@ static void send_cancel(int port)
 // Sends a request and reads the whole answer. A write goes on in Core when its
 // connection closes, so a cancelled one is told to stop and then waited for.
 // The cancel is repeated because Core ignores it until the reader has started
-// waiting for a token.
+// waiting for a token. An answer that has already arrived is read first: that
+// write is over, and Core's cancel would hit whichever one came next.
 static bool call(uint32_t run, int port, const std::string &body, bool is_write, std::string *answer)
 {
 	int fd = http_send(port, body);
@@ -158,18 +161,16 @@ static bool call(uint32_t run, int port, const std::string &body, bool is_write,
 
 	while (now_ms() - start < (is_write ? s_write_timeout : s_request_timeout))
 	{
-		if (cancelled(run))
-		{
-			if (!is_write) break;
-			if (now_ms() - last_cancel >= s_cancel_repeat)
-			{
-				send_cancel(port);
-				last_cancel = now_ms();
-			}
-		}
-
+		bool stop = cancelled(run) && now_ms() - last_cancel >= s_cancel_repeat;
 		struct pollfd pfd = { fd, POLLIN, 0 };
-		if (poll(&pfd, 1, 50) <= 0) continue;
+		if (poll(&pfd, 1, stop ? 0 : 50) <= 0)
+		{
+			if (!stop) continue;
+			if (!is_write) break;
+			send_cancel(port);
+			last_cancel = now_ms();
+			continue;
+		}
 
 		char buf[2048];
 		ssize_t len = recv(fd, buf, sizeof(buf), 0);
@@ -261,6 +262,7 @@ void token_write_page_enter(void)
 	pthread_mutex_lock(&s_mutex);
 	s_run++;
 	s_wanted = true;
+	s_open = true;
 	s_ticked = now_ms();
 	s_state = WRITE_BUSY;
 	s_name.clear();
@@ -281,18 +283,25 @@ void token_write_page_enter(void)
 	pthread_mutex_unlock(&s_mutex);
 }
 
-void token_write_page_leave(void)
+void token_write_page_watch(bool open)
 {
+	if (!s_open) return;
+	s_open = open;
+
 	pthread_mutex_lock(&s_mutex);
-	s_run++;
-	s_wanted = false;
+	if (open) s_ticked = now_ms();
+	else
+	{
+		s_run++;
+		s_wanted = false;
+	}
 	pthread_mutex_unlock(&s_mutex);
 }
 
 void token_write_abort(void)
 {
-	token_write_page_leave();
-	for (int i = 0; i < 50; i++)
+	token_write_page_watch(false);
+	for (uint64_t start = now_ms(); now_ms() - start < s_abort_timeout;)
 	{
 		pthread_mutex_lock(&s_mutex);
 		bool busy = s_thread;
@@ -302,10 +311,9 @@ void token_write_abort(void)
 	}
 }
 
-bool token_write_page_tick(void)
+bool token_write_page_changed(void)
 {
 	pthread_mutex_lock(&s_mutex);
-	s_ticked = now_ms();
 	bool changed = s_changes != s_drawn;
 	pthread_mutex_unlock(&s_mutex);
 	return changed;

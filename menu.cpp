@@ -1878,6 +1878,8 @@ void HandleUI(void)
 		break;
 	}
 
+	token_write_page_watch(menustate == MENU_ZAPAROO_WRITE1 || menustate == MENU_ZAPAROO_WRITE2);
+
 	// Switch to current menu screen
 	switch (menustate)
 	{
@@ -8702,11 +8704,10 @@ void HandleUI(void)
 	case MENU_ZAPAROO_WRITE2:
 		if (menu || select || back || left)
 		{
-			token_write_page_leave();
 			menustate = menu ? MENU_NONE1 : MENU_COMMON1;
 			menusub = TOKEN_WRITE_MENUSUB;
 		}
-		else if (token_write_page_tick())
+		else if (token_write_page_changed())
 		{
 			menustate = MENU_ZAPAROO_WRITE1;
 		}
