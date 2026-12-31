@@ -141,11 +141,12 @@ bool alt_launcher_kbd_to_frontend(uint16_t code)
 }
 
 static pid_t s_pid = 0;
-// The running frontend hides what a locked device must not offer, so Core can
-// count it toward a sealed kiosk. Set by zaparoo_frontend_kiosk, held for the
-// process that was running when it arrived: a respawned or replaced frontend
-// starts without it until it says so itself.
-static pid_t s_kiosk_pid = 0;
+// The frontend hides what a locked device must not offer, so Core can count it
+// toward a sealed kiosk. Set by zaparoo_frontend_kiosk and cleared by the next
+// spawn: a respawned or replaced frontend starts without it until it says so
+// itself. It outlives the process, since a core load ends the frontend and the
+// one that ran last is the one the device returns to.
+static bool s_frontend_kiosk = false;
 static zaparoo_scanout::Bootstrap s_bootstrap;
 static bool s_scanout_ready = false;
 static unsigned long s_spawn_time = 0;
@@ -563,7 +564,6 @@ static void reset_launcher_state(void)
 	zaparoo_scanout::stop();
 	s_scanout_ready = false;
 	s_pid = 0;
-	s_kiosk_pid = 0;
 	s_respawn_timer = 0;
 	s_tty_deadline = 0;
 	s_native_fb_mode_timer = 0;
@@ -899,7 +899,7 @@ static void spawn(void)
 	// Native CRT gets the native offer whether or not Direct Video is set.
 	zaparoo_scanout::prepare(s_native_crt ? zaparoo_scanout::Offer::native :
 	                         cfg.direct_video ? zaparoo_scanout::Offer::none : zaparoo_scanout::Offer::proxy);
-	s_kiosk_pid = 0;
+	s_frontend_kiosk = false;
 	s_pid = fork();
 	if (s_pid < 0)
 	{
@@ -1071,6 +1071,22 @@ static void publish_console_state(const char *state, const char *nonce)
 	s_console_state_published = true;
 }
 
+// "kiosk" in the status file is the last frontend's own answer. A core load
+// re-execs Main, so a fresh process takes it from the file the one before it
+// left; /tmp starts empty on a boot, which reads as no.
+static void restore_frontend_kiosk(void)
+{
+	static bool restored = false;
+	if (restored) return;
+	restored = true;
+
+	FILE *fp = fopen(s_status_path, "rt");
+	if (!fp) return;
+	char line[128] = {};
+	if (fgets(line, sizeof(line), fp)) s_frontend_kiosk = strstr(line, "\"kiosk\":true") != NULL;
+	fclose(fp);
+}
+
 // Tells Zaparoo Core whether the frontend is the active launcher, so Core
 // shows its pickers and confirms in the frontend instead of its own MiSTer
 // widget. A crash-loop give-up leaves configured() true for the trimmed OSD,
@@ -1086,8 +1102,9 @@ static void publish_console_state(const char *state, const char *nonce)
 // core's main= leaves a dead pid behind and is never taken for this one.
 static void publish_frontend_status(void)
 {
+	restore_frontend_kiosk();
 	bool active = alt_launcher_configured() && !s_gave_up && !alt_launcher_console_lease_active() && !s_script_running;
-	bool kiosk = active && s_pid > 0 && s_kiosk_pid == s_pid;
+	bool kiosk = s_frontend_kiosk;
 	int value = (active ? 1 : 0) | (kiosk ? 2 : 0);
 	if (s_status_published == value) return;
 	if (s_status_retry_timer && !CheckTimer(s_status_retry_timer)) return;
@@ -1222,8 +1239,8 @@ bool alt_launcher_command(const char *cmd)
 
 void alt_launcher_set_frontend_kiosk(bool on)
 {
-	s_kiosk_pid = on ? s_pid : 0;
-	printf("alt_launcher: frontend kiosk=%d pid=%d\n", on && s_pid > 0, (int)s_pid);
+	s_frontend_kiosk = on && s_pid > 0;
+	printf("alt_launcher: frontend kiosk=%d pid=%d\n", s_frontend_kiosk, (int)s_pid);
 }
 
 void alt_launcher_poll(void)
@@ -1280,7 +1297,6 @@ void alt_launcher_poll(void)
 			zaparoo_scanout::stop();
 			s_scanout_ready = false;
 			s_pid = 0;
-			s_kiosk_pid = 0;
 			s_tty_deadline = 0;
 			s_hdmi_fb_reassert_timer = 0;
 			s_hdmi_fb_reasserts_remaining = 0;
