@@ -54,6 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "support/zaparoo/alt_launcher_menu.h"
 #include "support/zaparoo/launcher_pages.h"
 #include "support/zaparoo/menu_rbf.h"
+#include "support/zaparoo/token_write.h"
 #include "support/retroachievements/retroachievements.h"
 #include "user_io.h"
 #include "debug.h"
@@ -270,6 +271,8 @@ enum MENU
 	MENU_ZAPAROO_KIOSK2,
 	MENU_ZAPAROO_AUTOSAVE1,
 	MENU_ZAPAROO_AUTOSAVE2,
+	MENU_ZAPAROO_WRITE1,
+	MENU_ZAPAROO_WRITE2,
 	// RetroAchievements list (support/retroachievements)
 	MENU_RA_LIST1,
 	MENU_RA_LIST2,
@@ -1875,6 +1878,8 @@ void HandleUI(void)
 		break;
 	}
 
+	token_write_page_watch(menustate == MENU_ZAPAROO_WRITE1 || menustate == MENU_ZAPAROO_WRITE2);
+
 	// Switch to current menu screen
 	switch (menustate)
 	{
@@ -3315,6 +3320,11 @@ void HandleUI(void)
 					menumask |= (1ULL << ALT_LAUNCHER_MENUSUB);
 					MenuWrite(n++, " Frontend", menusub == ALT_LAUNCHER_MENUSUB, 0);
 				}
+				if (!is_menu() && zaparoo_core_installed())
+				{
+					menumask |= (1ULL << TOKEN_WRITE_MENUSUB);
+					MenuWrite(n++, " Write game to token       \x16", menusub == TOKEN_WRITE_MENUSUB, 0);
+				}
 
 				MenuWrite(n++, " Core                      \x16", menusub == 0, 0);
 				MenuWrite(n++);
@@ -3550,6 +3560,12 @@ void HandleUI(void)
 
 			case ALT_LAUNCHER_MENUSUB:
 				reboot_req = 1;
+				break;
+
+			case TOKEN_WRITE_MENUSUB:
+				token_write_page_enter();
+				menustate = MENU_ZAPAROO_WRITE1;
+				menusub = 0;
 				break;
 
 			default:
@@ -8675,6 +8691,25 @@ void HandleUI(void)
 			autosave_page_confirm(menusub);
 			menustate = MENU_ZAPAROO_FRONTEND1;
 			menusub = 2;
+		}
+		break;
+
+	case MENU_ZAPAROO_WRITE1:
+		helptext_idx = 0;
+		parentstate = menustate;
+		token_write_page_render(menusub, &menumask);
+		menustate = MENU_ZAPAROO_WRITE2;
+		break;
+
+	case MENU_ZAPAROO_WRITE2:
+		if (menu || select || back || left)
+		{
+			menustate = menu ? MENU_NONE1 : MENU_COMMON1;
+			menusub = TOKEN_WRITE_MENUSUB;
+		}
+		else if (token_write_page_changed())
+		{
+			menustate = MENU_ZAPAROO_WRITE1;
 		}
 		break;
 
