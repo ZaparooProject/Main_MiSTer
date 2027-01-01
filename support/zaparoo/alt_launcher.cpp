@@ -89,7 +89,9 @@ void alt_launcher_installed_refresh(void)
 
 bool alt_launcher_enabled(void)
 {
-	return zaparoo_settings_frontend_enabled();
+	// Until the hand-back, an ended session is off whatever the saved setting.
+	if (zaparoo_session_ended()) return false;
+	return zaparoo_session_active() || zaparoo_settings_frontend_enabled();
 }
 
 bool alt_launcher_configured(void)
@@ -1205,6 +1207,7 @@ bool alt_launcher_command(const char *cmd)
 
 void alt_launcher_poll(void)
 {
+	if (zaparoo_session_ended() && is_menu() && !s_pid && !s_console_lease && !s_script_running) zaparoo_session_hand_back();
 	publish_frontend_status();
 	bool was_scanout_owned = zaparoo_scanout::owned();
 	if (!s_pid)
@@ -1289,6 +1292,7 @@ void alt_launcher_poll(void)
 			if (exited && exit_status == 0)
 			{
 				printf("alt_launcher: exited, returning to normal mode until restart\n");
+				zaparoo_session_end();
 				return_to_normal_mode(true);
 				return;
 			}
@@ -1547,6 +1551,29 @@ void alt_launcher_set_enabled(bool enabled)
 {
 	// A redundant "on" must not tear down and respawn a running frontend.
 	if (alt_launcher_enabled() == enabled) return;
+	// Off in a session started by hand leaves the session. The saved setting
+	// is about startup, which the session never used.
+	if (!enabled && zaparoo_session_active())
+	{
+		zaparoo_session_end();
+		if (s_console_lease) s_resume_after_script = false;
+		else stop_launcher(true);
+		return;
+	}
+	// Back on before the hand-back, which waits for a game or a script to
+	// finish: the session goes on.
+	if (enabled && zaparoo_session_ended())
+	{
+		zaparoo_session_resume();
+		if (!hosts_frontend()) return;
+		if (s_console_lease || s_script_running)
+		{
+			s_resume_after_script = true;
+			s_script_resume_crt = load_persisted_native_crt();
+		}
+		else alt_launcher_respawn();
+		return;
+	}
 	if (!zaparoo_settings_set_frontend_enabled(enabled)) return;
 	// An updater may have installed the frontend after Main started.
 	alt_launcher_installed_refresh();

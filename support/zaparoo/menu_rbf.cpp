@@ -1,4 +1,5 @@
 #include "menu_rbf.h"
+#include "session.h"
 #include <string.h>
 #include <strings.h>
 
@@ -6,7 +7,7 @@ static const char s_menu_rbf_path[] = "zaparoo/menu_zaparoo.rbf";
 
 const char *menu_rbf_name(void)
 {
-	return s_menu_rbf_path;
+	return zaparoo_session_ended() ? "menu.rbf" : s_menu_rbf_path;
 }
 
 bool is_menu_rbf(const char *name)

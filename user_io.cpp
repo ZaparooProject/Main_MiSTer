@@ -1405,7 +1405,7 @@ void user_io_init(const char *path, const char *xml)
 	}
 
 	const char *main = getFullPath(cfg.main);
-	if (strcasecmp(main, getappname()) && FileExists(main))
+	if (strcasecmp(main, getappname()) && FileExists(main) && !zaparoo_session_keeps_main())
 	{
 		printf("Current exec is %s, core requires exec %s\n", getappname(), main);
 		app_restart(path, xml, main);
