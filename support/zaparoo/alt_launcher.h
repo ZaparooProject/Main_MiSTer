@@ -33,6 +33,8 @@ bool alt_launcher_menu_snow_allowed(void);
 bool alt_launcher_console_lease_active(void);
 // The frontend should run and own the screen: installed, enabled, not escaped.
 bool alt_launcher_configured(void);
+// The menu core starts at 540p: the frontend will run with the HD CRT output on.
+bool alt_launcher_starts_hd_crt(void);
 // The binary exists on disk. Ignores the enable setting and the escape flag,
 // so OSD surfaces that can re-enable the frontend gate on this, never on
 // alt_launcher_configured().
@@ -52,6 +54,7 @@ void alt_launcher_toggle_native_crt(void);
 uint8_t alt_launcher_native_crt_mode(void);
 // Persists a new standard (state file + frontend.toml) and respawns a CRT launcher.
 void alt_launcher_set_native_crt_mode(uint8_t mode);
+void alt_launcher_toggle_crt_aspect(void);
 // Restarts the launcher under the persisted CRT setting.
 void alt_launcher_respawn(void);
 bool alt_launcher_scheduler_sleep_enabled(void);

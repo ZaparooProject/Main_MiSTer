@@ -1,4 +1,5 @@
 #include "crt_settings.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,9 @@
 #include "user_io.h"
 
 static const char s_toml_rel[] = "zaparoo/frontend.toml";
+static const char s_state_file[] = "zaparoo_launcher_crt.bin";
+static const char s_hd_file[] = "zaparoo_launcher_hdcrt.bin";
+static const char s_previous_rel[] = "config/zaparoo_display_previous.txt";
 static const uint32_t s_native_addr = 0x3A000000u;
 static const uint32_t s_native_size = 0x00300000u;
 static const uint32_t s_slot0_off = 0x1000u;
@@ -32,8 +36,87 @@ const char *crt_standard_name(uint8_t mode)
 
 uint8_t crt_standard_next(uint8_t mode)
 {
-	// 480i is not offered, matching the frontend's picker.
-	return mode == CRT_STD_PAL ? CRT_STD_NTSC : CRT_STD_PAL;
+	return mode == CRT_STD_NTSC ? CRT_STD_PAL : mode == CRT_STD_PAL ? CRT_STD_480I : CRT_STD_NTSC;
+}
+
+// FileLoadConfig partial-reads into the zeroed buffer, so files from before
+// the standard or the aspect existed read as NTSC and 4:3.
+void crt_state_load(CrtState *s)
+{
+	uint8_t v[3] = {0, 0, 0};
+	FileLoadConfig(s_state_file, v, sizeof(v));
+	s->enabled = v[0] != 0;
+	s->standard = v[1] > CRT_STD_PAL ? CRT_STD_NTSC : v[1];
+	s->aspect = v[2] == CRT_ASPECT_16_9 ? CRT_ASPECT_16_9 : CRT_ASPECT_4_3;
+}
+
+bool crt_state_save(const CrtState &s)
+{
+	// Left on beside CRT mode, 540p would come back without its warning when
+	// CRT mode is turned off.
+	uint8_t off = 0;
+	if (s.enabled && crt_hd_load() && !FileSaveConfig(s_hd_file, &off, sizeof(off))) return false;
+	uint8_t v[3] = { (uint8_t)s.enabled, s.standard, s.aspect };
+	return FileSaveConfig(s_state_file, v, sizeof(v)) != 0;
+}
+
+bool crt_hd_load(void)
+{
+	uint8_t v = 0;
+	FileLoadConfig(s_hd_file, &v, sizeof(v));
+	return v == 1;
+}
+
+static bool read_boot_id(char *out, size_t size)
+{
+	out[0] = 0;
+	FILE *f = fopen("/proc/sys/kernel/random/boot_id", "r");
+	if (!f) return false;
+	bool ok = fgets(out, size, f) != NULL;
+	fclose(f);
+	out[strcspn(out, "\r\n")] = 0;
+	return ok && out[0];
+}
+
+void crt_previous_save(void)
+{
+	char boot[64], path[1100], line[96];
+	if (!read_boot_id(boot, sizeof(boot))) return;
+	snprintf(path, sizeof(path), "%s", getFullPath(s_previous_rel));
+
+	FILE *f = fopen(path, "r");
+	if (f)
+	{
+		char want[80];
+		snprintf(want, sizeof(want), "boot %s", boot);
+		bool ours = fgets(line, sizeof(line), f) && !strncmp(line, want, strlen(want));
+		fclose(f);
+		if (ours) return;
+	}
+
+	CrtState s;
+	crt_state_load(&s);
+	f = fopen(path, "w");
+	if (!f)
+	{
+		printf("crt_settings: unable to write %s\n", s_previous_rel);
+		return;
+	}
+	bool ok = fprintf(f, "boot %s\ncrt %d %d %d\nhd %d\n", boot, s.enabled, s.standard, s.aspect, crt_hd_load()) > 0;
+	// A power cut straight after the change must still find it.
+	if (fflush(f) || fsync(fileno(f))) ok = false;
+	if (fclose(f)) ok = false;
+	if (!ok)
+	{
+		unlink(path);
+		return;
+	}
+	// A new file's name is its folder's to keep.
+	*strrchr(path, '/') = 0;
+	int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (dir < 0) return;
+	fsync(dir);
+	close(dir);
 }
 
 static int clamp_int(int v, int lo, int hi)
@@ -218,6 +301,11 @@ bool crt_toml_set_standard(uint8_t mode)
 	return toml_set("crt_video_standard", v);
 }
 
+bool crt_toml_set_aspect(uint8_t aspect)
+{
+	return toml_set("crt_aspect", aspect == CRT_ASPECT_16_9 ? "\"16:9\"" : "\"4:3\"");
+}
+
 void crt_toml_get_hsize(int *s)
 {
 	int sv = 0;
@@ -270,32 +358,28 @@ void crt_offsets_apply_live(int h, int v, uint8_t mode)
 	shmem_unmap(p, 0x1000);
 }
 
-// word2: [31:16] magic 0x5A52, [15:8] reserved 0, [7:0] h size as int8.
+// word2: [31:16] magic 0x5A52, [8] wide, [7:0] h size as int8.
 // See the interim contract note in crt_settings.h.
-static uint32_t pack_word2(int s)
+static uint32_t pack_word2(int s, bool wide)
 {
 	uint32_t sb = (uint8_t)(int8_t)clamp_int(s, CRT_H_SIZE_MIN, CRT_H_SIZE_MAX);
-	return (s_word2_magic << 16) | sb;
+	return (s_word2_magic << 16) | (wide ? 0x100u : 0u) | sb;
 }
 
-void crt_hsize_apply_live(int s)
+void crt_hsize_apply_live(int s, bool wide)
 {
 	void *p = shmem_map(s_native_addr, 0x1000);
 	if (!p) return;
 	volatile uint32_t *w = (volatile uint32_t *)p;
-	w[2] = pack_word2(s);
+	w[2] = pack_word2(s, wide);
 	__sync_synchronize();
 	shmem_unmap(p, 0x1000);
 }
 
-static void mode_dims(uint8_t mode, int *w, int *h)
+void crt_native_dims(uint8_t standard, bool wide, int *w, int *h)
 {
-	switch (mode)
-	{
-	case CRT_STD_480I: *w = 720; *h = 480; break;
-	case CRT_STD_PAL: *w = 352; *h = 288; break;
-	default: *w = 352; *h = 240; break;
-	}
+	*w = standard == CRT_STD_480I ? 720 : wide ? 468 : 352;
+	*h = standard == CRT_STD_480I ? 480 : standard == CRT_STD_PAL ? 288 : 240;
 }
 
 static void hline(uint32_t *px, int w, int h, int y, int x0, int x1, uint32_t c)
@@ -310,10 +394,10 @@ static void vline(uint32_t *px, int w, int h, int x, int y0, int y1, uint32_t c)
 	for (int y = y0 < 0 ? 0 : y0; y <= y1 && y < h; y++) px[y * w + x] = c;
 }
 
-bool crt_test_pattern_publish(uint8_t mode, int h, int v)
+bool crt_test_pattern_publish(uint8_t mode, bool wide, int h, int v)
 {
 	int w, ht;
-	mode_dims(mode, &w, &ht);
+	crt_native_dims(mode, wide, &w, &ht);
 	void *p = shmem_map(s_native_addr, s_native_size);
 	if (!p)
 	{
@@ -348,7 +432,7 @@ bool crt_test_pattern_publish(uint8_t mode, int h, int v)
 	{
 		int hs = 0;
 		crt_toml_get_hsize(&hs);
-		words[2] = pack_word2(hs);
+		words[2] = pack_word2(hs, wide);
 	}
 	__sync_synchronize();
 	words[0] = (1u << 2) | 0u;

@@ -16,6 +16,7 @@ struct ScalerTrim
 	int v;     // native lines (of a field in 480i), + = down
 	int size;  // 1/64 of the width, + = wider
 	int mode;  // native video standard, CRT_STD_*
+	bool wide; // 16:9 raster
 };
 
 struct ScalerGeometry
@@ -53,7 +54,7 @@ static inline void scaler_trim_shift(int *front, int *back, int shift, int floor
 static inline ScalerGeometry scaler_trim_apply(ScalerGeometry g, const ScalerTrim &t, double line_hz)
 {
 	const int porch_h = 2, porch_v = 1;
-	const int native_w = (t.mode == 1) ? 720 : 352;
+	const int native_w = (t.mode == 1) ? 720 : t.wide ? 468 : 352;
 	const int native_h = (t.mode == 2) ? 288 : 240;
 	const int hact = g.hact, vact = g.vact;
 
@@ -98,6 +99,7 @@ static inline bool scaler_trim_decode(const uint32_t w[3], ScalerTrim *t)
 	}
 
 	t->size = ((w[2] >> 16) == 0x5A52) ? (int8_t)w[2] : 0;
+	t->wide = (w[2] >> 16) == 0x5A52 && (w[2] & 0x100) && t->mode != 1;
 	if (t->size < -8) t->size = -8;
 	if (t->size > 2) t->size = 2;
 	return true;

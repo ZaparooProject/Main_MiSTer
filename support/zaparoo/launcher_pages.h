@@ -8,7 +8,7 @@
 // 16 rows); menu.cpp owns the state machine.
 
 // Rows: 0 Frontend, 1 Auto-save, 2 CRT mode, 3 Video standard (CRT on),
-// 4 Screen position (CRT on), 5 exit.
+// 4 Aspect ratio (CRT on, not 480i), 5 Screen position (CRT on), 6 exit.
 void frontend_page_render(int menusub, uint64_t *menumask);
 // Select on the highlighted row: 0 redraw, 1 enter Position, 2 leave the page,
 // 3 enter the auto-save confirmation.
