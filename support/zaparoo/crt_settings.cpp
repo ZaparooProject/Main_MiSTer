@@ -98,6 +98,8 @@ void crt_previous_save(void)
 		return;
 	}
 	bool ok = fprintf(f, "boot %s\ncrt %d %d %d\nhd %d\n", boot, s.enabled, s.standard, s.aspect, crt_hd_load()) > 0;
+	// A power cut straight after the change must still find it.
+	if (fflush(f) || fsync(fileno(f))) ok = false;
 	if (fclose(f)) ok = false;
 	if (!ok) unlink(path);
 }

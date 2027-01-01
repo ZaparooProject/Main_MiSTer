@@ -526,11 +526,12 @@ static void return_to_normal_mode(bool escaped)
 	s_bootstrap.cancel();
 	user_io_osd_key_enable(1);
 	reset_launcher_tty();
+	// First: the wallpaper is drawn at the output's size.
+	video_set_hd_crt(false);
 	video_menu_bg(user_io_status_get("[3:1]"));
 	if (s_native_crt) disable_native_crt_path();
 	else video_fb_enable(0);
 	s_native_crt = false;
-	video_set_hd_crt(false);
 	s_respawn_timer = 0;
 	s_hdmi_fb_reassert_timer = 0;
 	s_hdmi_fb_reasserts_remaining = 0;
@@ -858,7 +859,7 @@ static void spawn(void)
 
 	zaparoo_publish_video_capabilities(video_is_direct());
 	// Before anything probes the output: the frontend sizes itself to it.
-	bool hd_crt = !s_native_crt && crt_hd_load();
+	bool hd_crt = is_menu() && !s_native_crt && crt_hd_load();
 	video_set_hd_crt(hd_crt);
 
 	begin_bootstrap();
@@ -900,6 +901,7 @@ static void spawn(void)
 		zaparoo_scanout::stop();
 		s_pid = 0;
 		user_io_osd_key_enable(1);
+		video_set_hd_crt(false);
 		if (s_native_crt) disable_native_crt_path();
 		else video_fb_enable(0);
 		return;
@@ -1628,9 +1630,14 @@ void alt_launcher_set_native_crt_mode(uint8_t mode)
 {
 	CrtState state;
 	crt_state_load(&state);
+	CrtState old = state;
 	state.standard = mode > CRT_STD_PAL ? CRT_STD_NTSC : mode;
 	if (!save_crt_change(state)) return;
-	crt_toml_set_standard(state.standard);
+	if (!crt_toml_set_standard(state.standard))
+	{
+		crt_state_save(old);
+		return;
+	}
 	printf("alt_launcher: OSD video standard -> mode=%d (enabled=%d)\n", state.standard, state.enabled);
 	if (state.enabled) restart_launcher(true);
 }
@@ -1639,9 +1646,14 @@ void alt_launcher_toggle_crt_aspect(void)
 {
 	CrtState state;
 	crt_state_load(&state);
+	CrtState old = state;
 	state.aspect = state.aspect == CRT_ASPECT_16_9 ? CRT_ASPECT_4_3 : CRT_ASPECT_16_9;
 	if (!save_crt_change(state)) return;
-	crt_toml_set_aspect(state.aspect);
+	if (!crt_toml_set_aspect(state.aspect))
+	{
+		crt_state_save(old);
+		return;
+	}
 	printf("alt_launcher: OSD aspect -> %d (enabled=%d)\n", state.aspect, state.enabled);
 	if (state.enabled) restart_launcher(true);
 }

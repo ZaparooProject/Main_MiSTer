@@ -64,4 +64,6 @@ void video_set_hd_crt(bool on)
 	video_set_mode(&v_def, 0);
 	user_io_send_buttons(1);
 	video_mode_adjust(1);
+	// The wallpaper buffers are the old output's size.
+	video_menu_bg(-1);
 }
