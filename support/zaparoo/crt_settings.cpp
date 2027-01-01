@@ -1,4 +1,5 @@
 #include "crt_settings.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,7 +102,17 @@ void crt_previous_save(void)
 	// A power cut straight after the change must still find it.
 	if (fflush(f) || fsync(fileno(f))) ok = false;
 	if (fclose(f)) ok = false;
-	if (!ok) unlink(path);
+	if (!ok)
+	{
+		unlink(path);
+		return;
+	}
+	// A new file's name is its folder's to keep.
+	*strrchr(path, '/') = 0;
+	int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (dir < 0) return;
+	fsync(dir);
+	close(dir);
 }
 
 static int clamp_int(int v, int lo, int hi)
