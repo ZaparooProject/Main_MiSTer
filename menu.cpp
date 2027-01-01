@@ -267,8 +267,6 @@ enum MENU
 	MENU_ZAPAROO_FRONTEND2,
 	MENU_ZAPAROO_POSITION1,
 	MENU_ZAPAROO_POSITION2,
-	MENU_ZAPAROO_KIOSK1,
-	MENU_ZAPAROO_KIOSK2,
 	MENU_ZAPAROO_AUTOSAVE1,
 	MENU_ZAPAROO_AUTOSAVE2,
 	MENU_ZAPAROO_WRITE1,
@@ -8603,11 +8601,6 @@ void HandleUI(void)
 			}
 			else if (act == 3)
 			{
-				menustate = MENU_ZAPAROO_KIOSK1;
-				menusub = 0;
-			}
-			else if (act == 4)
-			{
 				menustate = MENU_ZAPAROO_AUTOSAVE1;
 				menusub = 0;
 			}
@@ -8637,42 +8630,13 @@ void HandleUI(void)
 		{
 			position_page_leave();
 			menustate = MENU_ZAPAROO_FRONTEND1;
-			menusub = 5;
+			menusub = 4;
 			break;
 		}
 		if (left || right || plus || minus)
 		{
 			position_page_adjust(menusub, (right || plus) ? 1 : -1);
 			menustate = MENU_ZAPAROO_POSITION1;
-		}
-		break;
-
-	case MENU_ZAPAROO_KIOSK1:
-		if (!alt_launcher_installed())
-		{
-			menustate = MENU_NONE1;
-			break;
-		}
-		helptext_idx = 0;
-		parentstate = menustate;
-		kiosk_page_render(menusub, &menumask);
-		menustate = MENU_ZAPAROO_KIOSK2;
-		break;
-
-	case MENU_ZAPAROO_KIOSK2:
-		if (menu || back)
-		{
-			menustate = MENU_ZAPAROO_FRONTEND1;
-			menusub = 1;
-			break;
-		}
-		if (select)
-		{
-			// On confirm the page closes the OSD itself, so menustate is
-			// already reset: do not touch it here.
-			if (kiosk_page_confirm(menusub)) break;
-			menustate = MENU_ZAPAROO_FRONTEND1;
-			menusub = 1;
 		}
 		break;
 
@@ -8692,14 +8656,14 @@ void HandleUI(void)
 		if (menu || back)
 		{
 			menustate = MENU_ZAPAROO_FRONTEND1;
-			menusub = 2;
+			menusub = 1;
 			break;
 		}
 		if (select)
 		{
 			autosave_page_confirm(menusub);
 			menustate = MENU_ZAPAROO_FRONTEND1;
-			menusub = 2;
+			menusub = 1;
 		}
 		break;
 

@@ -39,10 +39,7 @@ bool zaparoo_command(const char *cmd)
 
 	if (!strncmp(cmd, "zaparoo_kiosk ", 14))
 	{
-		// The setting, not the effective state: while the session bypass is up
-		// zaparoo_kiosk_active() is false, so toggle would try to re-enable
-		// something already enabled and do nothing.
-		int state = parse_toggle(cmd + 14, zaparoo_settings_kiosk_active());
+		int state = parse_toggle(cmd + 14, zaparoo_kiosk_active());
 		if (state < 0) printf("zaparoo_command: bad argument: %s\n", cmd);
 		else zaparoo_kiosk_set(state != 0);
 		return true;
@@ -90,22 +87,6 @@ bool zaparoo_command(const char *cmd)
 		for (int i = (int)strlen(path) - 1; i >= 0 && (path[i] == '\r' || path[i] == ' ' || path[i] == '\t'); i--) path[i] = 0;
 
 		zaparoo_mount((int)pos, path);
-		return true;
-	}
-
-	// Temporary peek at the OSD without unlocking the machine.
-	if (!strncmp(cmd, "zaparoo_osd ", 12))
-	{
-		const char *arg = cmd + 12;
-		while (*arg == ' ' || *arg == '\t') arg++;
-		if (tok_eq(arg, "open")) zaparoo_kiosk_osd_open();
-		else if (tok_eq(arg, "close")) zaparoo_kiosk_osd_close();
-		else if (tok_eq(arg, "toggle"))
-		{
-			if (zaparoo_kiosk_bypassed()) zaparoo_kiosk_osd_close();
-			else zaparoo_kiosk_osd_open();
-		}
-		else printf("zaparoo_command: bad argument: %s\n", cmd);
 		return true;
 	}
 

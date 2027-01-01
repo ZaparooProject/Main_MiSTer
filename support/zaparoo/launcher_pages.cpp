@@ -15,7 +15,7 @@ void frontend_page_render(int menusub, uint64_t *menumask)
 	OsdSetSize(16);
 	OsdSetTitle("Zaparoo", OSD_ARROW_LEFT);
 	bool crt = alt_launcher_native_crt_persisted();
-	*menumask = crt ? 0x7F : 0x4F;
+	*menumask = crt ? 0x3F : 0x27;
 
 	char s[64];
 	int m = 0;
@@ -24,28 +24,24 @@ void frontend_page_render(int menusub, uint64_t *menumask)
 	// user quit the frontend this session.
 	sprintf(s, " Frontend:               %s", alt_launcher_enabled() ? " On" : "Off");
 	OsdWrite(m++, s, menusub == 0);
-	// The setting, not zaparoo_kiosk_active(): that is gated by the session
-	// bypass, which is exactly how this page gets reached while kiosk is on.
-	sprintf(s, " Lock MiSTer menu:       %s", zaparoo_settings_kiosk_active() ? " On" : "Off");
-	OsdWrite(m++, s, menusub == 1);
 	sprintf(s, " Auto-save:              %s", zaparoo_settings_save_on_exit() ? " On" : "Off");
-	OsdWrite(m++, s, menusub == 2);
+	OsdWrite(m++, s, menusub == 1);
 	OsdWrite(m++, "");
 	sprintf(s, " CRT mode:               %s", crt ? " On" : "Off");
-	OsdWrite(m++, s, menusub == 3);
+	OsdWrite(m++, s, menusub == 2);
 	if (crt)
 	{
 		sprintf(s, " Video standard:         %4s", crt_standard_name(alt_launcher_native_crt_mode()));
-		OsdWrite(m++, s, menusub == 4);
-		OsdWrite(m++, " Screen position           \x16", menusub == 5);
+		OsdWrite(m++, s, menusub == 3);
+		OsdWrite(m++, " Screen position           \x16", menusub == 4);
 	}
 	while (m < OsdGetSize() - 1) OsdWrite(m++, "");
-	OsdWrite(15, PAGE_STD_EXIT, menusub == 6);
+	OsdWrite(15, PAGE_STD_EXIT, menusub == 5);
 }
 
 bool frontend_page_row_has_submenu(int menusub)
 {
-	return menusub == 5;
+	return menusub == 4;
 }
 
 int frontend_page_select(int menusub)
@@ -56,15 +52,6 @@ int frontend_page_select(int menusub)
 		alt_launcher_set_enabled(!alt_launcher_enabled());
 		return 0;
 	case 1:
-		// Reachable with kiosk already on via the bypass, so turning it off
-		// has to work here. Only turning it on needs the warning.
-		if (zaparoo_settings_kiosk_active())
-		{
-			zaparoo_kiosk_set(false);
-			return 0;
-		}
-		return 3;
-	case 2:
 		// Turning it off needs no confirmation; turning it on explains itself
 		// first, because the name promises more than it can deliver.
 		if (zaparoo_settings_save_on_exit())
@@ -72,43 +59,18 @@ int frontend_page_select(int menusub)
 			zaparoo_settings_set_save_on_exit(false);
 			return 0;
 		}
-		return 4;
-	case 3:
+		return 3;
+	case 2:
 		alt_launcher_toggle_native_crt();
 		return 0;
-	case 4:
+	case 3:
 		alt_launcher_set_native_crt_mode(crt_standard_next(alt_launcher_native_crt_mode()));
 		return 0;
-	case 5:
+	case 4:
 		return 1;
 	default:
 		return 2;
 	}
-}
-
-void kiosk_page_render(int menusub, uint64_t *menumask)
-{
-	OsdSetSize(16);
-	OsdSetTitle("Warning!!!", 0);
-	*menumask = 3;
-
-	int m = 0;
-	OsdWrite(m++, "");
-	OsdWrite(m++, "         Attention:");
-	OsdWrite(m++, " This locks the MiSTer menu.");
-	OsdWrite(m++, "");
-	OsdWrite(m++, " Nothing opens it, and the");
-	OsdWrite(m++, " reset keys and USER button");
-	OsdWrite(m++, " stop working.");
-	OsdWrite(m++, "");
-	OsdWrite(m++, " To undo it you need a");
-	OsdWrite(m++, " Zaparoo card set up first,");
-	OsdWrite(m++, " or delete the settings file");
-	OsdWrite(m++, " from the SD card on a PC.");
-	OsdWrite(m++, "");
-	OsdWrite(m++, "  Do you want to continue?");
-	OsdWrite(m++, "            No", menusub == 0);
-	OsdWrite(m++, "            Yes", menusub == 1);
 }
 
 void autosave_page_render(int menusub, uint64_t *menumask)
@@ -140,14 +102,6 @@ bool autosave_page_confirm(int menusub)
 {
 	if (menusub != 1) return false;
 	return zaparoo_settings_set_save_on_exit(true);
-}
-
-bool kiosk_page_confirm(int menusub)
-{
-	if (menusub != 1) return false;
-	// Closes the OSD itself: the input gates go live immediately, so an open
-	// OSD would be stranded with ESC already dead.
-	return zaparoo_kiosk_set(true);
 }
 
 static int s_h, s_v, s_h0, s_v0;
