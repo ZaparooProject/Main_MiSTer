@@ -26,7 +26,7 @@ void frontend_page_render(int menusub, uint64_t *menumask)
 	OsdWrite(m++, s, menusub == 0);
 	// The setting, not zaparoo_kiosk_active(): that is gated by the session
 	// bypass, which is exactly how this page gets reached while kiosk is on.
-	sprintf(s, " Kiosk mode:             %s", zaparoo_settings_kiosk_active() ? " On" : "Off");
+	sprintf(s, " Lock MiSTer menu:       %s", zaparoo_settings_kiosk_active() ? " On" : "Off");
 	OsdWrite(m++, s, menusub == 1);
 	sprintf(s, " Auto-save:              %s", zaparoo_settings_save_on_exit() ? " On" : "Off");
 	OsdWrite(m++, s, menusub == 2);
@@ -95,9 +95,9 @@ void kiosk_page_render(int menusub, uint64_t *menumask)
 	int m = 0;
 	OsdWrite(m++, "");
 	OsdWrite(m++, "         Attention:");
-	OsdWrite(m++, " Kiosk mode locks the OSD.");
+	OsdWrite(m++, " This locks the MiSTer menu.");
 	OsdWrite(m++, "");
-	OsdWrite(m++, " The menu cannot be opened");
+	OsdWrite(m++, " It cannot be opened");
 	OsdWrite(m++, " from a keyboard, gamepad");
 	OsdWrite(m++, " or the console buttons.");
 	OsdWrite(m++, "");
