@@ -15,7 +15,7 @@
 // one.
 static const char s_capabilities_path[] = "/tmp/zaparoo_main";
 static const char s_capabilities_tmp_path[] = "/tmp/zaparoo_main.tmp";
-static const char s_capabilities[] = "cheat save mount osd kiosk kiosk_sealed frontend input mouse crt_aspect";
+static const char s_capabilities[] = "cheat save mount kiosk kiosk_sealed frontend input mouse crt_aspect";
 
 static void publish(const char *extra)
 {
