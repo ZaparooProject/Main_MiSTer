@@ -1571,6 +1571,12 @@ void alt_launcher_respawn(void)
 	restart_launcher(load_persisted_native_crt());
 }
 
+// The cores the frontend runs on: the menu, and the launcher core.
+static bool hosts_frontend(void)
+{
+	return is_menu() || zaparoo_is_native_core();
+}
+
 void alt_launcher_set_enabled(bool enabled)
 {
 	// A redundant "on" must not tear down and respawn a running frontend.
@@ -1586,7 +1592,7 @@ void alt_launcher_set_enabled(bool enabled)
 	// asked to resume, and alt_launcher_init() is gated on configured().
 	if (s_console_lease)
 	{
-		s_resume_after_script = enabled && alt_launcher_installed() && zaparoo_is_native_core();
+		s_resume_after_script = enabled && alt_launcher_installed() && hosts_frontend();
 		s_script_resume_crt = s_resume_after_script && load_persisted_native_crt();
 		return;
 	}
@@ -1597,9 +1603,8 @@ void alt_launcher_set_enabled(bool enabled)
 		return;
 	}
 
-	// Only the launcher core hosts the frontend; enabling over a game core
-	// must not fork it on top of the running game.
-	if (alt_launcher_installed() && zaparoo_is_native_core()) alt_launcher_respawn();
+	// Enabling over a game core must not fork it on top of the running game.
+	if (alt_launcher_installed() && hosts_frontend()) alt_launcher_respawn();
 }
 
 // Save an OSD change to the state file and respawn the frontend under it. The
