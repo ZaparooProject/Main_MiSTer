@@ -7,6 +7,7 @@
 #include "command.h"
 #include "kiosk.h"
 #include "save.h"
+#include "session.h"
 
 #define ALT_LAUNCHER_MENUSUB     31
 
