@@ -40,8 +40,8 @@ static inline bool crt_state_wide(const CrtState &s)
 void crt_state_load(CrtState *s);
 bool crt_state_save(const CrtState &s);
 
-// The HD CRT (540p) output, zaparoo_launcher_hdcrt.bin: one byte, 0/1. Owned
-// by the frontend, separate from the 15 kHz settings above.
+// The HD CRT (540p) output, zaparoo_launcher_hdcrt.bin: one byte, 0/1. The
+// frontend turns it on; saving CRT mode as on turns it off.
 bool crt_hd_load(void);
 
 // Record the settings a display change is about to replace, so the frontend
