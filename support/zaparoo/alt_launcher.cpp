@@ -3,6 +3,8 @@
 #include "bootstrap.h"
 #include "launcher_handoff.h"
 #include "crt_settings.h"
+#include "hd_crt.h"
+#include "capabilities.h"
 #include "launcher_input_metadata.h"
 #include "settings.h"
 #include "kiosk.h"
@@ -168,7 +170,7 @@ static unsigned long s_native_crt_finish_timer = 0;
 static bool s_gave_up = false;
 static bool s_init_pending = false;
 static bool s_native_crt = false;
-static uint8_t s_native_crt_mode = 0;
+static CrtState s_native_crt_state = {};
 static bool s_dv_fb_hold = false;
 static int s_dv_vt_retries = 0;
 static bool s_dv_fb_hidden = false;
@@ -186,7 +188,6 @@ static const char s_tty_path[] = "/dev/tty7";
 static const char s_console_state_path[] = "/tmp/zaparoo_console_state";
 static const char s_console_state_tmp_path[] = "/tmp/zaparoo_console_state.tmp";
 static const char s_fb_mode_path[] = "/sys/module/MiSTer_fb/parameters/mode";
-static const char s_crt_state_file[] = "zaparoo_launcher_crt.bin";
 static char s_saved_fb_mode[64];
 static bool s_saved_fb_mode_valid = false;
 
@@ -274,29 +275,24 @@ static unsigned long s_fb_watchdog_timer = 0;
 // OSD toggle below):
 //   byte 0: CRT enabled (0/1)
 //   byte 1: video standard as the DDR word1 mode id - 0 NTSC 352x240,
-//           1 480i 720x480, 2 PAL 352x288. Absent in legacy 1-byte
-//           files; FileLoad partial-reads into the zeroed buffer, so
-//           legacy reads as NTSC.
-// The mode byte lives here (not only in the frontend's toml) because
+//           1 480i 720x480, 2 PAL 352x288.
+//   byte 2: aspect - 0 4:3, 1 16:9 (468 pixels wide, NTSC and PAL only).
+// Older files are shorter and read as NTSC and 4:3 (crt_state_load).
+// The bytes live here (not only in the frontend's toml) because
 // this side programs the framebuffer geometry before the spawn and
-// re-asserts it ~1 s after - both writes must match the standard the
+// re-asserts it ~1 s after - both writes must match the raster the
 // frontend will render, or the re-assert stomps a PAL framebuffer back
 // to 352x240 under a running Qt.
-static void load_persisted_native_crt_state(bool *enabled, uint8_t *mode)
-{
-	uint8_t v[2] = {0, 0};
-	FileLoadConfig(s_crt_state_file, v, sizeof(v));
-	if (v[1] > 2) v[1] = 0;
-	*enabled = v[0] != 0;
-	*mode = v[1];
-}
-
 static bool load_persisted_native_crt(void)
 {
-	bool enabled;
-	uint8_t mode;
-	load_persisted_native_crt_state(&enabled, &mode);
-	return enabled;
+	CrtState state;
+	crt_state_load(&state);
+	return state.enabled;
+}
+
+bool alt_launcher_starts_hd_crt(void)
+{
+	return is_menu() && alt_launcher_configured() && !load_persisted_native_crt() && crt_hd_load();
 }
 
 static void set_launcher_fb_mode(int fmt, int rb, int width, int height, int stride, bool log = true)
@@ -361,18 +357,9 @@ static void restore_saved_fb_mode(void)
 
 static void set_native_crt_fb_mode(bool log = true)
 {
-	switch (s_native_crt_mode)
-	{
-	case 1: // 480i60, rendered progressive by the frontend
-		set_launcher_fb_mode(8888, 1, 720, 480, 2880, log);
-		break;
-	case 2: // PAL 50p
-		set_launcher_fb_mode(8888, 1, 352, 288, 1408, log);
-		break;
-	default: // NTSC 60p
-		set_launcher_fb_mode(8888, 1, 352, 240, 1408, log);
-		break;
-	}
+	int w, h; // 480i is rendered progressive by the frontend
+	crt_native_dims(s_native_crt_state.standard, crt_state_wide(s_native_crt_state), &w, &h);
+	set_launcher_fb_mode(8888, 1, w, h, w * 4, log);
 }
 
 static void blank_native_crt_fb(void)
@@ -502,11 +489,7 @@ static void prepare_native_crt_path(void)
 	// frontend rewrites the mode byte (video standard change) before
 	// exiting with ALT_LAUNCHER_EXIT_RELOAD, and the T+1s re-assert in
 	// alt_launcher_poll must use the same geometry.
-	{
-		bool enabled;
-		load_persisted_native_crt_state(&enabled, &s_native_crt_mode);
-		(void)enabled;
-	}
+	crt_state_load(&s_native_crt_state);
 
 	set_vga_fb(0);
 	video_fb_enable(0);
@@ -543,6 +526,8 @@ static void return_to_normal_mode(bool escaped)
 	s_bootstrap.cancel();
 	user_io_osd_key_enable(1);
 	reset_launcher_tty();
+	// First: the wallpaper is drawn at the output's size.
+	video_set_hd_crt(false);
 	video_menu_bg(user_io_status_get("[3:1]"));
 	if (s_native_crt) disable_native_crt_path();
 	else video_fb_enable(0);
@@ -683,6 +668,8 @@ static void release_launcher_video(bool keep_black = false)
 	{
 		video_fb_enable(0);
 	}
+	// A respawn sets the output itself, so only a real stop gives it back.
+	if (!keep_black) video_set_hd_crt(false);
 }
 
 static void exec_launcher_child(const char *path)
@@ -870,12 +857,18 @@ static void spawn(void)
 	strncpy(path, getFullPath(s_launcher_path), sizeof(path) - 1);
 	path[sizeof(path) - 1] = '\0';
 
+	zaparoo_publish_video_capabilities(video_is_direct());
+	// Before anything probes the output: the frontend sizes itself to it.
+	bool hd_crt = is_menu() && !s_native_crt && crt_hd_load();
+	video_set_hd_crt(hd_crt);
+
 	begin_bootstrap();
 	arm_direct_video_hold();
 	user_io_osd_key_enable(0);
 	clear_launcher_tty();
 
-	s_spawn_had_edid = video_get_edid(NULL, NULL) != 0;
+	// 540p is the output whatever the display says it prefers.
+	s_spawn_had_edid = hd_crt || video_get_edid(NULL, NULL);
 	zlog("spawn: native_crt=%d fb_state=%d edid=%d menu_present=%d", s_native_crt, video_fb_state(), s_spawn_had_edid, menu_present());
 	if (s_native_crt)
 	{
@@ -908,6 +901,7 @@ static void spawn(void)
 		zaparoo_scanout::stop();
 		s_pid = 0;
 		user_io_osd_key_enable(1);
+		video_set_hd_crt(false);
 		if (s_native_crt) disable_native_crt_path();
 		else video_fb_enable(0);
 		return;
@@ -1453,7 +1447,7 @@ void alt_launcher_poll(void)
 		// Still nothing: spawn anyway rather than sit on a black screen, and
 		// keep watching for the sink behind the running child.
 		s_hdmi_edid_watch_deadline = 0;
-		if (!s_native_crt && video_get_edid(NULL, NULL) == 0 && hdmi_link_state() >= 0)
+		if (!s_native_crt && !crt_hd_load() && video_get_edid(NULL, NULL) == 0 && hdmi_link_state() >= 0)
 		{
 			s_hdmi_edid_watch_deadline = GetTimer(ALT_LAUNCHER_EDID_WATCH_MS);
 			if (!s_hdmi_edid_watch_deadline) s_hdmi_edid_watch_deadline = 1;
@@ -1530,10 +1524,9 @@ bool alt_launcher_native_crt_persisted(void)
 
 uint8_t alt_launcher_native_crt_mode(void)
 {
-	bool enabled;
-	uint8_t mode;
-	load_persisted_native_crt_state(&enabled, &mode);
-	return mode;
+	CrtState state;
+	crt_state_load(&state);
+	return state.standard;
 }
 
 // Stop a running launcher and drop every pending timer and flag.
@@ -1578,6 +1571,12 @@ void alt_launcher_respawn(void)
 	restart_launcher(load_persisted_native_crt());
 }
 
+// The cores the frontend runs on: the menu, and the launcher core.
+static bool hosts_frontend(void)
+{
+	return is_menu() || zaparoo_is_native_core();
+}
+
 void alt_launcher_set_enabled(bool enabled)
 {
 	// A redundant "on" must not tear down and respawn a running frontend.
@@ -1593,7 +1592,7 @@ void alt_launcher_set_enabled(bool enabled)
 	// asked to resume, and alt_launcher_init() is gated on configured().
 	if (s_console_lease)
 	{
-		s_resume_after_script = enabled && alt_launcher_installed() && zaparoo_is_native_core();
+		s_resume_after_script = enabled && alt_launcher_installed() && hosts_frontend();
 		s_script_resume_crt = s_resume_after_script && load_persisted_native_crt();
 		return;
 	}
@@ -1604,46 +1603,64 @@ void alt_launcher_set_enabled(bool enabled)
 		return;
 	}
 
-	// Only the launcher core hosts the frontend; enabling over a game core
-	// must not fork it on top of the running game.
-	if (alt_launcher_installed() && zaparoo_is_native_core()) alt_launcher_respawn();
+	// Enabling over a game core must not fork it on top of the running game.
+	if (alt_launcher_installed() && hosts_frontend()) alt_launcher_respawn();
+}
+
+// Save an OSD change to the state file and respawn the frontend under it. The
+// frontend reads the standard and aspect from frontend.toml, so the caller
+// writes both.
+static bool save_crt_change(const CrtState &state)
+{
+	// Only the frontend can ask about the new picture.
+	if (alt_launcher_configured()) crt_previous_save();
+	if (crt_state_save(state)) return true;
+	printf("alt_launcher: OSD CRT change could not be saved\n");
+	return false;
 }
 
 void alt_launcher_toggle_native_crt(void)
 {
-	// The OSD toggle. Same contract as the frontend's in-app toggle: flip
-	// byte 0 of the state file (byte 1 - the video standard - is preserved),
-	// then respawn the launcher under the new setting.
-	uint8_t v[2] = {0, 0};
-	FileLoadConfig(s_crt_state_file, v, sizeof(v));
-	if (v[1] > 2) v[1] = 0;
-	v[0] = v[0] ? 0 : 1;
-	if (!FileSaveConfig(s_crt_state_file, v, sizeof(v)))
-	{
-		printf("alt_launcher: OSD CRT toggle: could not write %s\n", s_crt_state_file);
-		return;
-	}
-	printf("alt_launcher: OSD CRT toggle -> enabled=%d mode=%d\n", v[0], v[1]);
-	restart_launcher(v[0] != 0);
+	// The OSD toggle. Same contract as the frontend's in-app toggle: flip the
+	// enabled byte, then respawn the launcher under the new setting.
+	CrtState state;
+	crt_state_load(&state);
+	state.enabled = !state.enabled;
+	if (!save_crt_change(state)) return;
+	printf("alt_launcher: OSD CRT toggle -> enabled=%d mode=%d\n", state.enabled, state.standard);
+	restart_launcher(state.enabled);
 }
 
 void alt_launcher_set_native_crt_mode(uint8_t mode)
 {
-	// Byte 1 of the state file sizes the framebuffer on this side; the
-	// frontend reads the same standard from frontend.toml, so both are
-	// written before the respawn.
-	uint8_t v[2] = {0, 0};
-	FileLoadConfig(s_crt_state_file, v, sizeof(v));
-	if (mode > 2) mode = 0;
-	v[1] = mode;
-	if (!FileSaveConfig(s_crt_state_file, v, sizeof(v)))
+	CrtState state;
+	crt_state_load(&state);
+	CrtState old = state;
+	state.standard = mode > CRT_STD_PAL ? CRT_STD_NTSC : mode;
+	if (!save_crt_change(state)) return;
+	if (!crt_toml_set_standard(state.standard))
 	{
-		printf("alt_launcher: OSD video standard: could not write %s\n", s_crt_state_file);
+		crt_state_save(old);
 		return;
 	}
-	crt_toml_set_standard(mode);
-	printf("alt_launcher: OSD video standard -> mode=%d (enabled=%d)\n", mode, v[0]);
-	if (v[0]) restart_launcher(true);
+	printf("alt_launcher: OSD video standard -> mode=%d (enabled=%d)\n", state.standard, state.enabled);
+	if (state.enabled) restart_launcher(true);
+}
+
+void alt_launcher_toggle_crt_aspect(void)
+{
+	CrtState state;
+	crt_state_load(&state);
+	CrtState old = state;
+	state.aspect = state.aspect == CRT_ASPECT_16_9 ? CRT_ASPECT_4_3 : CRT_ASPECT_16_9;
+	if (!save_crt_change(state)) return;
+	if (!crt_toml_set_aspect(state.aspect))
+	{
+		crt_state_save(old);
+		return;
+	}
+	printf("alt_launcher: OSD aspect -> %d (enabled=%d)\n", state.aspect, state.enabled);
+	if (state.enabled) restart_launcher(true);
 }
 
 bool zaparoo_is_native_core(void)

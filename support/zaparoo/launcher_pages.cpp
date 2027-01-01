@@ -15,7 +15,10 @@ void frontend_page_render(int menusub, uint64_t *menumask)
 	OsdSetSize(16);
 	OsdSetTitle("Zaparoo", OSD_ARROW_LEFT);
 	bool crt = alt_launcher_native_crt_persisted();
-	*menumask = crt ? 0x7F : 0x4F;
+	CrtState state;
+	crt_state_load(&state);
+	bool has_aspect = crt && state.standard != CRT_STD_480I;
+	*menumask = 0x8F | (crt ? 0x50 : 0) | (has_aspect ? 0x20 : 0);
 
 	char s[64];
 	int m = 0;
@@ -37,15 +40,20 @@ void frontend_page_render(int menusub, uint64_t *menumask)
 	{
 		sprintf(s, " Video standard:         %4s", crt_standard_name(alt_launcher_native_crt_mode()));
 		OsdWrite(m++, s, menusub == 4);
-		OsdWrite(m++, " Screen position           \x16", menusub == 5);
+		if (has_aspect)
+		{
+			sprintf(s, " Aspect ratio:           %4s", state.aspect == CRT_ASPECT_16_9 ? "16:9" : "4:3");
+			OsdWrite(m++, s, menusub == 5);
+		}
+		OsdWrite(m++, " Screen position           \x16", menusub == 6);
 	}
 	while (m < OsdGetSize() - 1) OsdWrite(m++, "");
-	OsdWrite(15, PAGE_STD_EXIT, menusub == 6);
+	OsdWrite(15, PAGE_STD_EXIT, menusub == 7);
 }
 
 bool frontend_page_row_has_submenu(int menusub)
 {
-	return menusub == 5;
+	return menusub == 6;
 }
 
 int frontend_page_select(int menusub)
@@ -80,6 +88,9 @@ int frontend_page_select(int menusub)
 		alt_launcher_set_native_crt_mode(crt_standard_next(alt_launcher_native_crt_mode()));
 		return 0;
 	case 5:
+		alt_launcher_toggle_crt_aspect();
+		return 0;
+	case 6:
 		return 1;
 	default:
 		return 2;
@@ -154,6 +165,13 @@ static int s_h, s_v, s_h0, s_v0;
 static int s_size, s_size0;
 static bool s_pattern;
 
+static bool native_wide(void)
+{
+	CrtState s;
+	crt_state_load(&s);
+	return crt_state_wide(s);
+}
+
 static bool position_live(void)
 {
 	return s_pattern || alt_launcher_native_crt();
@@ -173,7 +191,7 @@ void position_page_enter(void)
 	s_size0 = s_size;
 	s_pattern = false;
 	if (alt_launcher_native_crt_persisted() && !alt_launcher_active())
-		s_pattern = crt_test_pattern_publish(alt_launcher_native_crt_mode(), s_h, s_v);
+		s_pattern = crt_test_pattern_publish(alt_launcher_native_crt_mode(), native_wide(), s_h, s_v);
 }
 
 void position_page_render(int menusub, uint64_t *menumask)
@@ -205,7 +223,7 @@ void position_page_adjust(int menusub, int dir)
 	else if (menusub == 2)
 	{
 		s_size = clamp_int(s_size + dir, CRT_H_SIZE_MIN, CRT_H_SIZE_MAX);
-		if (position_live()) crt_hsize_apply_live(s_size);
+		if (position_live()) crt_hsize_apply_live(s_size, native_wide());
 		return;
 	}
 	else return;

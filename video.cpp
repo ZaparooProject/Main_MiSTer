@@ -33,6 +33,7 @@
 #include "support/arcade/mra_loader.h"
 #include "support/zaparoo/alt_launcher.h"
 #include "support/zaparoo/scaler_trim.h"
+#include "support/zaparoo/hd_crt.h"
 #include "lib/imlib2/Imlib2.h"
 #include "lib/md5/md5.h"
 
@@ -2752,6 +2753,8 @@ static void video_mode_load(bool keep_config = false)
 	if (edid_96k || audio_96k) cfg.dvi_mode = 0;
 }
 
+#include "support/zaparoo/hd_crt.inc"
+
 static void video_cfg_init()
 {
 	sprintf(gamma_cfg_path, "%s_gamma.cfg", user_io_get_core_name());
@@ -2802,6 +2805,7 @@ void video_init()
 
 	hdmi_config_set_hdr();
 	video_mode_load();
+	hd_crt_init();
 	hdmi_config_audio();
 
 	has_gamma = spi_uio_cmd(UIO_SET_GAMMA);
@@ -2842,6 +2846,7 @@ void video_reinit()
 
 	support_FHD = 0;
 	video_mode_load(true);
+	hd_crt_mode_loaded();
 	hdmi_config_audio();
 
 	video_cfg_init();
