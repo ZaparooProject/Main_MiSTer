@@ -97,9 +97,9 @@ void kiosk_page_render(int menusub, uint64_t *menumask)
 	OsdWrite(m++, "         Attention:");
 	OsdWrite(m++, " This locks the MiSTer menu.");
 	OsdWrite(m++, "");
-	OsdWrite(m++, " It cannot be opened");
-	OsdWrite(m++, " from a keyboard, gamepad");
-	OsdWrite(m++, " or the console buttons.");
+	OsdWrite(m++, " Nothing opens it, and the");
+	OsdWrite(m++, " reset keys and USER button");
+	OsdWrite(m++, " stop working.");
 	OsdWrite(m++, "");
 	OsdWrite(m++, " To undo it you need a");
 	OsdWrite(m++, " Zaparoo card set up first,");
