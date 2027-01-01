@@ -52,14 +52,12 @@ void crt_state_load(CrtState *s)
 
 bool crt_state_save(const CrtState &s)
 {
-	uint8_t v[3] = { (uint8_t)s.enabled, s.standard, s.aspect };
-	if (!FileSaveConfig(s_state_file, v, sizeof(v))) return false;
 	// Left on beside CRT mode, 540p would come back without its warning when
 	// CRT mode is turned off.
 	uint8_t off = 0;
-	if (s.enabled && crt_hd_load() && !FileSaveConfig(s_hd_file, &off, sizeof(off)))
-		printf("crt_settings: unable to turn 540p off\n");
-	return true;
+	if (s.enabled && crt_hd_load() && !FileSaveConfig(s_hd_file, &off, sizeof(off))) return false;
+	uint8_t v[3] = { (uint8_t)s.enabled, s.standard, s.aspect };
+	return FileSaveConfig(s_state_file, v, sizeof(v)) != 0;
 }
 
 bool crt_hd_load(void)
