@@ -89,6 +89,8 @@ void alt_launcher_installed_refresh(void)
 
 bool alt_launcher_enabled(void)
 {
+	// Until the hand-back, an ended session is off whatever the saved setting.
+	if (zaparoo_session_ended()) return false;
 	return zaparoo_session_active() || zaparoo_settings_frontend_enabled();
 }
 
@@ -1556,6 +1558,20 @@ void alt_launcher_set_enabled(bool enabled)
 		zaparoo_session_end();
 		if (s_console_lease) s_resume_after_script = false;
 		else stop_launcher(true);
+		return;
+	}
+	// Back on before the hand-back, which waits for a game or a script to
+	// finish: the session goes on.
+	if (enabled && zaparoo_session_ended())
+	{
+		zaparoo_session_resume();
+		if (!hosts_frontend()) return;
+		if (s_console_lease || s_script_running)
+		{
+			s_resume_after_script = true;
+			s_script_resume_crt = load_persisted_native_crt();
+		}
+		else alt_launcher_respawn();
 		return;
 	}
 	if (!zaparoo_settings_set_frontend_enabled(enabled)) return;

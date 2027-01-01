@@ -44,6 +44,15 @@ void zaparoo_session_end(void)
 	s_ended = true;
 }
 
+void zaparoo_session_resume(void)
+{
+	if (!s_ended || s_handed_back) return;
+	printf("zaparoo_session: resumed\n");
+	setenv(s_env, "1", 1);
+	s_active = true;
+	s_ended = false;
+}
+
 bool zaparoo_session_ended(void)
 {
 	return s_ended;

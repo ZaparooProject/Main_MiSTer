@@ -14,6 +14,8 @@ bool zaparoo_session_active(void);
 // process it starts hands over to the Main that MiSTer.ini names.
 void zaparoo_session_end(void);
 bool zaparoo_session_ended(void);
+// Takes the end back. Only before the hand-back.
+void zaparoo_session_resume(void);
 
 // Loads the stock menu after the session ended, once. Does not return when it
 // works. Call only on the menu core with nothing holding the screen.
